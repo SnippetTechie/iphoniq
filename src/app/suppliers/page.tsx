@@ -1,0 +1,231 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { toast } from "sonner";
+import { Pencil, Plus } from "lucide-react";
+import { useStore } from "@/lib/data/store";
+import { purchaseMoney, sum } from "@/lib/data/selectors";
+import { PAYMENT_MODES, SUPPLIER_KINDS, type PaymentMode, type Purchase, type Supplier } from "@/lib/data/types";
+import { rupees, shortDate } from "@/lib/format";
+import { PageHeader } from "@/components/page-header";
+import { Button } from "@/components/ui/button";
+import { Field, Input, Select } from "@/components/ui/fields";
+import { Sheet } from "@/components/ui/sheet";
+import { MoneyPill } from "@/components/pills";
+import { blankSupplier, SupplierFields, supplierProblem } from "@/components/supplier-fields";
+import type { SupplierInput } from "@/server/service";
+import { cn } from "@/lib/utils";
+
+export default function SuppliersPage() {
+  const suppliers = useStore((s) => s.suppliers);
+  const purchases = useStore((s) => s.purchases);
+  const payments = useStore((s) => s.supplierPayments);
+  const phones = useStore((s) => s.phones);
+  const [open, setOpen] = useState<Supplier | null>(null);
+  const [edit, setEdit] = useState<SupplierInput | null>(null);
+
+  const rows = useMemo(
+    () =>
+      suppliers
+        .map((s) => {
+          const mine = purchases.filter((p) => p.supplierId === s.id);
+          const money = mine.map((p) => purchaseMoney(p, payments));
+          return {
+            s,
+            count: sum(mine, (p) => p.count),
+            value: sum(mine, (p) => p.totalCost),
+            due: sum(money, (m) => m.due),
+            late: money.some((m) => m.overdueDays > 0),
+            inStock: phones.filter((p) => p.stage === "in_stock" && mine.some((x) => x.id === p.purchaseId)).length,
+          };
+        })
+        .sort((a, b) => b.due - a.due || b.value - a.value),
+    [suppliers, purchases, payments, phones],
+  );
+
+  return (
+    <div>
+      <PageHeader
+        title="Suppliers"
+        sub={
+          <>
+            Where every phone came from, and what you still owe. <b className="text-st-scrap">{rupees(sum(rows, (r) => r.due))}</b> to pay.
+          </>
+        }
+        actions={
+          <Button onClick={() => setEdit(blankSupplier())}>
+            <Plus /> New supplier
+          </Button>
+        }
+      />
+      <div className="overflow-x-auto rounded-[var(--radius-panel)] border border-line bg-surface">
+        <table className="w-full min-w-[640px] text-[14px]">
+          <thead>
+            <tr className="border-b border-line text-left text-[12px] uppercase tracking-wider text-ink-3">
+              <th className="px-4 py-3 font-semibold">Supplier</th>
+              <th className="px-4 py-3 text-right font-semibold">Phones bought</th>
+              <th className="px-4 py-3 text-right font-semibold">Still in stock</th>
+              <th className="px-4 py-3 text-right font-semibold">Bought for</th>
+              <th className="px-4 py-3 text-right font-semibold">You owe</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.s.id} onClick={() => setOpen(r.s)} className="cursor-pointer border-b border-line-soft last:border-0 hover:bg-mist">
+                <td className="px-4 py-3">
+                  <div className="font-semibold">{r.s.name}</div>
+                  <div className="text-[12.5px] text-ink-3">
+                    {SUPPLIER_KINDS[r.s.kind]}
+                    {r.s.city ? ` · ${r.s.city}` : ""}
+                    {r.s.phone ? ` · ${r.s.phone}` : ""}
+                  </div>
+                </td>
+                <td className="px-4 py-3 text-right">{r.count}</td>
+                <td className="px-4 py-3 text-right">{r.inStock}</td>
+                <td className="px-4 py-3 text-right font-semibold">{rupees(r.value)}</td>
+                <td className={cn("px-4 py-3 text-right font-semibold", r.due > 0 ? "text-st-scrap" : "text-ink-3")}>
+                  {r.due > 0 ? rupees(r.due) : "—"}
+                  {r.late && <div className="text-[11.5px]">late</div>}
+                </td>
+              </tr>
+            ))}
+            {!rows.length && (
+              <tr>
+                <td colSpan={5} className="px-4 py-12 text-center text-ink-3">
+                  No suppliers yet. They are added when you add stock.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <Sheet open={!!open} onOpenChange={(o) => !o && setOpen(null)} title="Supplier">
+        {open && <SupplierDetail supplier={open} onEdit={() => setEdit({ ...open })} />}
+      </Sheet>
+      <Sheet open={!!edit} onOpenChange={(o) => !o && setEdit(null)} title="Supplier details" side="center">
+        {edit && (
+          <SupplierForm
+            value={edit}
+            onDone={() => {
+              setEdit(null);
+              setOpen(null);
+            }}
+          />
+        )}
+      </Sheet>
+    </div>
+  );
+}
+
+function SupplierDetail({ supplier, onEdit }: { supplier: Supplier; onEdit: () => void }) {
+  const live = useStore((s) => s.suppliers.find((x) => x.id === supplier.id)) ?? supplier;
+  const purchases = useStore((s) => s.purchases.filter((p) => p.supplierId === supplier.id));
+  const payments = useStore((s) => s.supplierPayments);
+  return (
+    <div className="p-5 pt-6 sm:p-7">
+      <div className="pr-10">
+        <span className="rounded bg-brand-soft px-2 py-0.5 text-[12px] font-bold text-brand">{SUPPLIER_KINDS[live.kind]}</span>
+        <h2 className="font-display mt-2 text-[26px] font-bold">{live.name}</h2>
+        <p className="text-ink-2">{[live.contactPerson, live.phone, live.city].filter(Boolean).join(" · ")}</p>
+        {live.idType && (
+          <p className="mt-1 text-[13.5px] text-ink-3">
+            ID: {live.idType} {live.idNumber}
+          </p>
+        )}
+      </div>
+      <Button variant="outline" size="sm" className="mt-4" onClick={onEdit}>
+        <Pencil /> Edit details
+      </Button>
+      <h3 className="font-display mt-6 text-lg font-bold">Purchases</h3>
+      <ul className="mt-2 space-y-3">
+        {purchases.map((p) => (
+          <PurchaseRow key={p.id} p={p} money={purchaseMoney(p, payments)} />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function PurchaseRow({ p, money }: { p: Purchase; money: ReturnType<typeof purchaseMoney> }) {
+  const pay = useStore((s) => s.paySupplier);
+  const [amount, setAmount] = useState(String(money.due));
+  const [mode, setMode] = useState<PaymentMode>("bank");
+  const [paying, setPaying] = useState(false);
+  return (
+    <li className="rounded-xl border border-line px-4 py-3">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2 font-semibold">
+            {p.code} <MoneyPill status={money.status} overdueDays={money.overdueDays} />
+          </div>
+          <div className="text-[13px] text-ink-3">
+            {shortDate(p.date)} · {p.count} phones{p.billNo ? ` · bill ${p.billNo}` : ""}
+            {p.dueDate && money.due > 0 ? ` · due ${shortDate(p.dueDate)}` : ""}
+          </div>
+        </div>
+        <div className="text-right">
+          <div className="font-semibold">{rupees(p.totalCost)}</div>
+          {money.due > 0 && <div className="text-[12px] font-semibold text-st-scrap">{rupees(money.due)} to pay</div>}
+        </div>
+      </div>
+      {money.due > 0 &&
+        (paying ? (
+          <div className="mt-3 grid grid-cols-[1fr_1fr_auto] items-end gap-2">
+            <Field label="Amount ₹">
+              <Input inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, ""))} />
+            </Field>
+            <Field label="How">
+              <Select value={mode} onChange={(e) => setMode(e.target.value as PaymentMode)}>
+                {(Object.keys(PAYMENT_MODES) as PaymentMode[]).map((m) => (
+                  <option key={m} value={m}>
+                    {PAYMENT_MODES[m]}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Button
+              className="h-11"
+              onClick={async () => {
+                const res = await pay({ purchaseId: p.id, amount: Number(amount), mode });
+                if (res.ok) {
+                  toast.success(`Paid ${rupees(Number(amount))}`);
+                  setPaying(false);
+                } else toast.error(res.error);
+              }}
+            >
+              Save
+            </Button>
+          </div>
+        ) : (
+          <button onClick={() => setPaying(true)} className="mt-2 text-sm font-semibold text-brand">
+            Record a payment →
+          </button>
+        ))}
+    </li>
+  );
+}
+
+function SupplierForm({ value, onDone }: { value: SupplierInput; onDone: () => void }) {
+  const save = useStore((s) => s.saveSupplier);
+  const [s, setS] = useState<SupplierInput>(value);
+  const problem = supplierProblem(s);
+  return (
+    <div className="space-y-4 p-5 pt-14 sm:p-7 sm:pt-14">
+      <h2 className="font-display text-xl font-bold">{s.id ? "Edit supplier" : "New supplier"}</h2>
+      <SupplierFields value={s} onChange={setS} />
+      <Button
+        disabled={!!problem}
+        onClick={async () => {
+          const res = await save(s);
+          if (res.ok) {
+            toast.success("Saved");
+            onDone();
+          } else toast.error(res.error);
+        }}
+      >
+        Save
+      </Button>
+    </div>
+  );
+}
