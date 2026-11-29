@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { toast } from "sonner";
-import { Copy, IndianRupee, MessageCircle, Printer } from "lucide-react";
+import { Copy, IndianRupee, MessageCircle, Printer, Share2 } from "lucide-react";
 import { useStore } from "@/lib/data/store";
 import { useUI } from "@/lib/ui-store";
 import { can } from "@/lib/roles";
@@ -22,6 +22,30 @@ export function shareOnWhatsApp(sale: Sale, buyer: Buyer | undefined, shop: stri
   const to = digits.length === 10 ? `91${digits}` : digits;
   const text = `Hi ${buyer?.name ?? ""}, thank you for buying from ${shop}. Your bill ${sale.code}: ${billLink(sale)}`;
   window.open(`https://wa.me/${to}?text=${encodeURIComponent(text)}`, "_blank", "noopener");
+}
+
+/**
+ * Open the device's own share sheet (WhatsApp, Telegram, SMS, email, Gmail…) with the bill link.
+ * Where the browser has no share sheet (some desktop browsers), copy the link instead.
+ */
+export async function shareBill(sale: Sale, buyer: Buyer | undefined, shop: string) {
+  const url = billLink(sale);
+  const text = `Hi ${buyer?.name ?? ""}, thank you for buying from ${shop}. Your bill ${sale.code}:`;
+  const data = { title: `${shop} · Bill ${sale.code}`, text, url };
+  if (typeof navigator.share === "function" && (!navigator.canShare || navigator.canShare(data))) {
+    try {
+      await navigator.share(data);
+      return;
+    } catch (e) {
+      if ((e as Error)?.name === "AbortError") return; // they closed the share sheet
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(`${text} ${url}`);
+    toast.success("Bill link copied. Paste it in any app");
+  } catch {
+    toast.error("Couldn't share from this browser. Use Copy link");
+  }
 }
 
 export function BillSheet() {
@@ -45,8 +69,11 @@ function BillPanel({ sale }: { sale: Sale }) {
   return (
     <div className="p-4 pt-14 sm:p-6 sm:pt-14">
       <div className="no-print mb-4 flex flex-wrap gap-2">
-        <Button onClick={() => shareOnWhatsApp(sale, buyer, settings.shopName)}>
-          <MessageCircle /> Share on WhatsApp
+        <Button onClick={() => shareOnWhatsApp(sale, buyer, settings.shopName)} className="bg-[#1f9d55] hover:bg-[#178246]">
+          <MessageCircle /> WhatsApp
+        </Button>
+        <Button onClick={() => shareBill(sale, buyer, settings.shopName)}>
+          <Share2 /> Share
         </Button>
         <Button
           variant="outline"

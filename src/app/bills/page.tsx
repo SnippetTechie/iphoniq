@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Building2, MessageCircle, Search, UserRound } from "lucide-react";
+import { Building2, MessageCircle, Search, Share2, UserRound } from "lucide-react";
 import { useStore } from "@/lib/data/store";
 import { useUI } from "@/lib/ui-store";
 import { saleMoney, startOfDay, sum } from "@/lib/data/selectors";
@@ -11,7 +11,7 @@ import { PageHeader } from "@/components/page-header";
 import { Input } from "@/components/ui/fields";
 import { MoneyPill } from "@/components/pills";
 import { DataTable, TableTabs } from "@/components/ui/data-table";
-import { shareOnWhatsApp } from "@/components/bill-view";
+import { shareBill, shareOnWhatsApp } from "@/components/bill-view";
 
 type Tab = "day" | "pending" | "all";
 
@@ -145,17 +145,30 @@ export default function BillsPage() {
             header: "",
             align: "right",
             cell: (x) => (
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  share(x.s);
-                }}
-                className="inline-grid size-9 place-items-center rounded-xl bg-st-ready-bg text-st-ready transition hover:brightness-95"
-                aria-label="Share on WhatsApp"
-                title="Share on WhatsApp"
-              >
-                <MessageCircle className="size-[18px]" />
-              </button>
+              <span className="inline-flex gap-1.5">
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    share(x.s);
+                  }}
+                  className="inline-grid size-9 place-items-center rounded-xl bg-st-ready-bg text-st-ready transition hover:brightness-95"
+                  aria-label="Share on WhatsApp"
+                  title="Share on WhatsApp"
+                >
+                  <MessageCircle className="size-[18px]" />
+                </button>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void shareBill(x.s, buyerOf.get(x.s.buyerId), settings?.shopName ?? "our shop");
+                  }}
+                  className="inline-grid size-9 place-items-center rounded-xl bg-brand-soft text-brand transition hover:brightness-95"
+                  aria-label="Share to any app"
+                  title="Share to any app (SMS, email, Telegram…)"
+                >
+                  <Share2 className="size-[18px]" />
+                </button>
+              </span>
             ),
           },
         ]}
@@ -174,6 +187,28 @@ export default function BillsPage() {
               <div className="font-semibold">{rupees(x.m.value)}</div>
               {x.m.due > 0 && <div className="text-[12px] font-semibold text-st-scrap">{rupees(x.m.due)} due</div>}
             </div>
+            <span className="flex flex-col gap-1.5">
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  share(x.s);
+                }}
+                className="grid size-9 place-items-center rounded-xl bg-st-ready-bg text-st-ready"
+                aria-label="Share on WhatsApp"
+              >
+                <MessageCircle className="size-[18px]" />
+              </button>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void shareBill(x.s, buyerOf.get(x.s.buyerId), settings?.shopName ?? "our shop");
+                }}
+                className="grid size-9 place-items-center rounded-xl bg-brand-soft text-brand"
+                aria-label="Share to any app"
+              >
+                <Share2 className="size-[18px]" />
+              </button>
+            </span>
           </div>
         )}
       />

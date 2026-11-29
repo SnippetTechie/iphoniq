@@ -112,9 +112,21 @@ export function DataTable<T>({
           {shown.map((r) => (
             <li key={rowKey(r)}>
               {onRowClick ? (
-                <button className="w-full px-4 py-3 text-left active:bg-mist" onClick={() => onRowClick(r)}>
+                // a div, not a button, so a card can hold its own buttons (e.g. Share)
+                <div
+                  role="button"
+                  tabIndex={0}
+                  className="w-full cursor-pointer px-4 py-3 text-left outline-none focus-visible:bg-mist active:bg-mist"
+                  onClick={() => onRowClick(r)}
+                  onKeyDown={(e) => {
+                    if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                      e.preventDefault();
+                      onRowClick(r);
+                    }
+                  }}
+                >
                   {card(r)}
-                </button>
+                </div>
               ) : (
                 <div className="px-4 py-3">{card(r)}</div>
               )}
