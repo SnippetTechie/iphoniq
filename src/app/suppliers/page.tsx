@@ -141,7 +141,9 @@ export default function SuppliersPage() {
 
 function SupplierDetail({ supplier, onEdit }: { supplier: Supplier; onEdit: () => void }) {
   const live = useStore((s) => s.suppliers.find((x) => x.id === supplier.id)) ?? supplier;
-  const purchases = useStore((s) => s.purchases.filter((p) => p.supplierId === supplier.id));
+  // select the whole list, then filter: a selector that returns a new array every time re-renders forever
+  const allPurchases = useStore((s) => s.purchases);
+  const purchases = useMemo(() => allPurchases.filter((p) => p.supplierId === supplier.id), [allPurchases, supplier.id]);
   const payments = useStore((s) => s.supplierPayments);
   return (
     <div className="p-5 pt-6 sm:p-7">

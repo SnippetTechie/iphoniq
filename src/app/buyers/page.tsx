@@ -145,7 +145,9 @@ export default function BuyersPage() {
 
 function BuyerDetail({ buyer, onEdit }: { buyer: Buyer; onEdit: () => void }) {
   const live = useStore((s) => s.buyers.find((b) => b.id === buyer.id)) ?? buyer;
-  const sales = useStore((s) => s.sales.filter((x) => x.buyerId === buyer.id));
+  // select the whole list, then filter: a selector that returns a new array every time re-renders forever
+  const allSales = useStore((s) => s.sales);
+  const sales = useMemo(() => allSales.filter((x) => x.buyerId === buyer.id), [allSales, buyer.id]);
   const payments = useStore((s) => s.buyerPayments);
   const returns = useStore((s) => s.returns);
   const openBill = useUI((s) => s.openBill);
