@@ -29,8 +29,11 @@ export function LoginScreen() {
   const [busy, setBusy] = useState(false);
   // the digits typed so far, readable inside key handlers without waiting for a render
   const pinRef = useRef("");
+  // the demo PINs are only shown on a laptop running the app, never on the public site
+  const [local, setLocal] = useState(false);
 
   useEffect(() => {
+    setLocal(["localhost", "127.0.0.1"].includes(window.location.hostname));
     fetch("/api/staff", { cache: "no-store" })
       .then((r) => r.json())
       .then(setStaff)
@@ -128,9 +131,11 @@ export function LoginScreen() {
               ))}
             </ul>
             {error && <p className="mt-4 text-sm text-st-scrap">{error}</p>}
-            <p className="mt-8 rounded-xl bg-surface px-4 py-3 text-[13px] leading-relaxed text-ink-3">
-              Sample PINs for the demo: owner 1111 · manager 2222 · staff 3333. The owner can change them on the Staff page.
-            </p>
+            {local && (
+              <p className="mt-8 rounded-xl bg-surface px-4 py-3 text-[13px] leading-relaxed text-ink-3">
+                Sample PINs for the demo: owner 1111 · manager 2222 · staff 3333. The owner can change them on the Staff page.
+              </p>
+            )}
           </div>
         ) : (
           <div className="mx-auto w-full max-w-[340px] text-center">
