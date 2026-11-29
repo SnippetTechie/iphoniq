@@ -47,7 +47,7 @@ export const TEMPLATE_COLUMNS = [
 export function downloadTemplate() {
   downloadSheet("iphoniq-stock-template.xlsx", [
     {
-      IMEI: "356789012345678",
+      IMEI: "356789012345672",
       "IMEI 2": "",
       Brand: "Apple",
       Model: "iPhone 15",
@@ -66,7 +66,7 @@ export function downloadTemplate() {
       Location: "Shop",
     },
     {
-      IMEI: "353456789012347",
+      IMEI: "353456789012348",
       "IMEI 2": "",
       Brand: "Apple",
       Model: "iPhone 17",

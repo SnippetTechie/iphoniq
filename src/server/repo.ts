@@ -260,7 +260,14 @@ export function forRole<T extends Partial<Snapshot>>(data: T, role: Role): T {
   const out = { ...data };
   if (!can(role, "staff")) delete out.staff;
   if (can(role, "viewMoney")) return out;
-  if (out.phones) out.phones = out.phones.map((p) => ({ ...p, cost: 0, purchaseId: "" }));
+  // the "added" line in a phone's history names the supplier, so staff get a neutral version
+  if (out.phones)
+    out.phones = out.phones.map((p) => ({
+      ...p,
+      cost: 0,
+      purchaseId: "",
+      history: p.history.map((h) => (h.kind === "added" ? { ...h, text: "Added to stock" } : h)),
+    }));
   delete out.purchases;
   delete out.suppliers;
   delete out.supplierPayments;
