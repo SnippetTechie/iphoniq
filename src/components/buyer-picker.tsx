@@ -26,7 +26,7 @@ export function BuyerPicker({ value, onChange }: { value: BuyerChoice; onChange:
     return buyers
       .filter((b) => b.kind === kind)
       .filter((b) => !t || `${b.name} ${b.company ?? ""} ${b.area ?? ""}`.toLowerCase().includes(t) || (digits.length >= 3 && b.phone.includes(digits)))
-      .slice(0, 6);
+      .slice(0, t ? 6 : 3);
   }, [buyers, kind, q]);
 
   const fresh = value && "fresh" in value ? value.fresh : null;

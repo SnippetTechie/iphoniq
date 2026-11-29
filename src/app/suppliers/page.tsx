@@ -15,6 +15,7 @@ import { MoneyPill } from "@/components/pills";
 import { blankSupplier, SupplierFields, supplierProblem } from "@/components/supplier-fields";
 import type { SupplierInput } from "@/server/service";
 import { cn } from "@/lib/utils";
+import { DataTable } from "@/components/ui/data-table";
 
 export default function SuppliersPage() {
   const suppliers = useStore((s) => s.suppliers);
@@ -58,47 +59,67 @@ export default function SuppliersPage() {
           </Button>
         }
       />
-      <div className="overflow-x-auto rounded-[var(--radius-panel)] border border-line bg-surface">
-        <table className="w-full min-w-[640px] text-[14px]">
-          <thead>
-            <tr className="border-b border-line text-left text-[12px] uppercase tracking-wider text-ink-3">
-              <th className="px-4 py-3 font-semibold">Supplier</th>
-              <th className="px-4 py-3 text-right font-semibold">Phones bought</th>
-              <th className="px-4 py-3 text-right font-semibold">Still in stock</th>
-              <th className="px-4 py-3 text-right font-semibold">Bought for</th>
-              <th className="px-4 py-3 text-right font-semibold">You owe</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.s.id} onClick={() => setOpen(r.s)} className="cursor-pointer border-b border-line-soft last:border-0 hover:bg-mist">
-                <td className="px-4 py-3">
+      <DataTable
+        rows={rows}
+        rowKey={(r) => r.s.id}
+        onRowClick={(r) => setOpen(r.s)}
+        empty="No suppliers yet. They're added when you add stock."
+        columns={[
+          {
+            key: "name",
+            header: "Supplier",
+            sort: (r) => r.s.name,
+            cell: (r) => (
+              <div className="flex items-center gap-3">
+                <span className="grid size-9 place-items-center rounded-full bg-mist font-display text-[13px] font-bold text-ink-2">{r.s.name[0]}</span>
+                <div className="leading-tight">
                   <div className="font-semibold">{r.s.name}</div>
-                  <div className="text-[12.5px] text-ink-3">
-                    {SUPPLIER_KINDS[r.s.kind]}
-                    {r.s.city ? ` · ${r.s.city}` : ""}
-                    {r.s.phone ? ` · ${r.s.phone}` : ""}
-                  </div>
-                </td>
-                <td className="px-4 py-3 text-right">{r.count}</td>
-                <td className="px-4 py-3 text-right">{r.inStock}</td>
-                <td className="px-4 py-3 text-right font-semibold">{rupees(r.value)}</td>
-                <td className={cn("px-4 py-3 text-right font-semibold", r.due > 0 ? "text-st-scrap" : "text-ink-3")}>
-                  {r.due > 0 ? rupees(r.due) : "—"}
-                  {r.late && <div className="text-[11.5px]">late</div>}
-                </td>
-              </tr>
-            ))}
-            {!rows.length && (
-              <tr>
-                <td colSpan={5} className="px-4 py-12 text-center text-ink-3">
-                  No suppliers yet. They are added when you add stock.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+                  <div className="text-[12.5px] text-ink-3">{[r.s.contactPerson, r.s.city].filter(Boolean).join(" · ")}</div>
+                </div>
+              </div>
+            ),
+          },
+          {
+            key: "kind",
+            header: "Type",
+            sort: (r) => r.s.kind,
+            cell: (r) => <span className={cn("rounded-full px-2.5 py-1 text-[12px] font-semibold", r.s.kind === "walk_in" ? "bg-s-used-bg text-s-used" : "bg-mist text-ink-2")}>{SUPPLIER_KINDS[r.s.kind]}</span>,
+          },
+          { key: "phone", header: "Mobile", cell: (r) => <span className="text-ink-2">{r.s.phone ?? "—"}</span> },
+          { key: "count", header: "Bought", align: "right", sort: (r) => r.count, cell: (r) => `${r.count} phones` },
+          { key: "stock", header: "In stock", align: "right", sort: (r) => r.inStock, cell: (r) => r.inStock },
+          { key: "value", header: "Bought for", align: "right", sort: (r) => r.value, cell: (r) => <b>{rupees(r.value)}</b> },
+          {
+            key: "due",
+            header: "You owe",
+            align: "right",
+            sort: (r) => r.due,
+            cell: (r) =>
+              r.due > 0 ? (
+                <span className="rounded-full bg-st-scrap-bg px-2.5 py-1 text-[12.5px] font-semibold text-st-scrap">
+                  {rupees(r.due)}
+                  {r.late && " · late"}
+                </span>
+              ) : (
+                <span className="text-ink-3">—</span>
+              ),
+          },
+        ]}
+        card={(r) => (
+          <div className="flex items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="truncate font-semibold">{r.s.name}</div>
+              <div className="text-[12.5px] text-ink-3">
+                {SUPPLIER_KINDS[r.s.kind]} · {r.count} phones
+              </div>
+            </div>
+            <div className="text-right">
+              <div className="font-semibold">{rupees(r.value)}</div>
+              {r.due > 0 && <div className="text-[12px] font-semibold text-st-scrap">owe {rupees(r.due)}</div>}
+            </div>
+          </div>
+        )}
+      />
 
       <Sheet open={!!open} onOpenChange={(o) => !o && setOpen(null)} title="Supplier">
         {open && <SupplierDetail supplier={open} onEdit={() => setEdit({ ...open })} />}

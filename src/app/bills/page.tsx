@@ -1,20 +1,19 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { MessageCircle, Search } from "lucide-react";
+import { Building2, MessageCircle, Search, UserRound } from "lucide-react";
 import { useStore } from "@/lib/data/store";
 import { useUI } from "@/lib/ui-store";
-import { saleMoney, sum } from "@/lib/data/selectors";
-import { buyerLabel } from "@/lib/data/types";
-import { rupees } from "@/lib/format";
+import { saleMoney, startOfDay, sum } from "@/lib/data/selectors";
+import { buyerLabel, type Sale } from "@/lib/data/types";
+import { localDay, rupees } from "@/lib/format";
 import { PageHeader } from "@/components/page-header";
 import { Input } from "@/components/ui/fields";
 import { MoneyPill } from "@/components/pills";
+import { DataTable, TableTabs } from "@/components/ui/data-table";
 import { shareOnWhatsApp } from "@/components/bill-view";
-import { cn } from "@/lib/utils";
 
-const dayKey = (iso: string) => new Date(iso).toLocaleDateString("en-CA");
-const todayKey = () => new Date().toLocaleDateString("en-CA");
+type Tab = "day" | "pending" | "all";
 
 export default function BillsPage() {
   const sales = useStore((s) => s.sales);
@@ -23,79 +22,161 @@ export default function BillsPage() {
   const returns = useStore((s) => s.returns);
   const settings = useStore((s) => s.settings);
   const openBill = useUI((s) => s.openBill);
-  const [day, setDay] = useState(todayKey());
+  const [tab, setTab] = useState<Tab>("day");
+  const [day, setDay] = useState(() => localDay());
   const [q, setQ] = useState("");
-  const [pending, setPending] = useState(false);
 
   const buyerOf = useMemo(() => new Map(buyers.map((b) => [b.id, b])), [buyers]);
-  const list = useMemo(() => {
+  const withMoney = useMemo(() => sales.map((s) => ({ s, m: saleMoney(s, payments, returns) })), [sales, payments, returns]);
+  const pending = withMoney.filter((x) => x.m.due > 0);
+  const onDay = withMoney.filter((x) => localDay(new Date(x.s.at)) === day);
+
+  const rows = useMemo(() => {
+    const base = tab === "day" ? onDay : tab === "pending" ? pending : withMoney;
     const t = q.trim().toLowerCase();
-    return sales
-      .filter((s) => (t || pending ? true : dayKey(s.at) === day))
-      .filter((s) => {
+    return base
+      .filter(({ s }) => {
         if (!t) return true;
         const b = buyerOf.get(s.buyerId);
         return `${s.code} ${b ? buyerLabel(b) + " " + b.name + " " + b.phone : ""} ${s.lines.map((l) => l.imei + " " + l.description).join(" ")}`.toLowerCase().includes(t);
       })
-      .map((s) => ({ s, m: saleMoney(s, payments, returns) }))
-      .filter(({ m }) => !pending || m.due > 0)
       .sort((a, b) => Date.parse(b.s.at) - Date.parse(a.s.at));
-  }, [sales, day, q, pending, buyerOf, payments, returns]);
+  }, [tab, onDay, pending, withMoney, q, buyerOf]);
+
+  const name = (s: Sale) => {
+    const b = buyerOf.get(s.buyerId);
+    return b ? buyerLabel(b) : "Buyer";
+  };
+  const share = (s: Sale) => shareOnWhatsApp(s, buyerOf.get(s.buyerId), settings?.shopName ?? "our shop");
+  const isToday = day === localDay(startOfDay());
 
   return (
     <div>
-      <PageHeader title="Bills" sub="Every sale is a bill. Tap one to see it, print it or send it on WhatsApp." />
-      <div className="flex flex-wrap gap-2">
-        <Input type="date" value={day} max={todayKey()} onChange={(e) => setDay(e.target.value || todayKey())} className="w-auto" disabled={!!q || pending} />
-        <div className="relative min-w-[220px] flex-1">
+      <PageHeader title="Bills" sub="Every sale is a bill. Open one to print it, share it on WhatsApp, or take a payment." />
+
+      <TableTabs
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { value: "day", label: isToday ? "Today" : new Date(day).toLocaleDateString("en-IN", { day: "numeric", month: "short" }), count: onDay.length },
+          { value: "pending", label: "Money pending", count: pending.length },
+          { value: "all", label: "All bills", count: sales.length },
+        ]}
+      />
+
+      <div className="my-4 flex flex-wrap items-center gap-2">
+        {tab === "day" && <Input type="date" value={day} max={localDay()} onChange={(e) => setDay(e.target.value || localDay())} className="w-auto" aria-label="Day" />}
+        <div className="relative min-w-[240px] flex-1">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-ink-3" />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Bill no., buyer, mobile or IMEI (all dates)" className="pl-10" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Bill no., buyer, mobile or IMEI" className="pl-10" />
         </div>
-        <button
-          onClick={() => setPending(!pending)}
-          className={cn("rounded-[11px] border px-4 text-sm font-semibold", pending ? "border-ink bg-ink text-white" : "border-line bg-surface text-ink-2")}
-        >
-          Money pending
-        </button>
+        <div className="ml-auto flex gap-5 text-[14px]">
+          <span>
+            <span className="text-ink-3">Total </span>
+            <b>{rupees(sum(rows, (x) => x.m.value))}</b>
+          </span>
+          {sum(rows, (x) => x.m.due) > 0 && (
+            <span>
+              <span className="text-ink-3">Pending </span>
+              <b className="text-st-scrap">{rupees(sum(rows, (x) => x.m.due))}</b>
+            </span>
+          )}
+        </div>
       </div>
 
-      <p className="mt-4 text-[14px] text-ink-2">
-        {list.length} bill{list.length === 1 ? "" : "s"} · {rupees(sum(list, (x) => x.m.value))}
-        {sum(list, (x) => x.m.due) > 0 && <span className="text-st-scrap"> · {rupees(sum(list, (x) => x.m.due))} pending</span>}
-      </p>
-
-      <ul className="mt-2 space-y-2">
-        {list.map(({ s, m }) => {
-          const b = buyerOf.get(s.buyerId);
-          return (
-            <li key={s.id} className="flex items-center gap-3 rounded-2xl border border-line bg-surface px-4 py-3">
-              <button onClick={() => openBill(s.id)} className="min-w-0 flex-1 text-left">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-semibold">{b ? buyerLabel(b) : "Buyer"}</span>
-                  {b?.kind === "b2b" && <span className="rounded bg-brand-soft px-1.5 text-[11.5px] font-bold text-brand">B2B</span>}
-                  <MoneyPill status={m.status} />
+      <DataTable
+        key={`${tab}-${day}-${q}`}
+        rows={rows}
+        rowKey={(x) => x.s.id}
+        onRowClick={(x) => openBill(x.s.id)}
+        empty={tab === "day" ? "No bills on this day." : tab === "pending" ? "Nothing pending. Every bill is paid." : "No bills yet."}
+        columns={[
+          { key: "code", header: "Bill", sort: (x) => x.s.code, cell: (x) => <span className="font-semibold">{x.s.code}</span> },
+          {
+            key: "buyer",
+            header: "Buyer",
+            sort: (x) => name(x.s),
+            cell: (x) => {
+              const b = buyerOf.get(x.s.buyerId);
+              return (
+                <div className="flex items-center gap-2.5">
+                  <span className="grid size-8 place-items-center rounded-full bg-mist text-ink-2">{b?.kind === "b2b" ? <Building2 className="size-4 text-brand" /> : <UserRound className="size-4" />}</span>
+                  <div className="leading-tight">
+                    <div className="font-semibold">{name(x.s)}</div>
+                    <div className="text-[12px] text-ink-3">{b?.phone}</div>
+                  </div>
                 </div>
-                <div className="mt-0.5 truncate text-[13px] text-ink-3">
-                  {s.code} · {new Date(s.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} · {s.lines.length === 1 ? s.lines[0].description : `${s.lines.length} phones`} · by {s.by}
+              );
+            },
+          },
+          {
+            key: "phones",
+            header: "Phones",
+            cell: (x) => <span className="text-ink-2">{x.s.lines.length === 1 ? x.s.lines[0].description : `${x.s.lines.length} phones`}</span>,
+          },
+          {
+            key: "at",
+            header: "Date",
+            sort: (x) => Date.parse(x.s.at),
+            cell: (x) => (
+              <div className="leading-tight text-ink-2">
+                {new Date(x.s.at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
+                <div className="text-[12px] text-ink-3">
+                  {new Date(x.s.at).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })} · {x.s.by}
                 </div>
-              </button>
-              <div className="text-right">
-                <div className="font-display text-[17px] font-bold">{rupees(m.value)}</div>
-                {m.due > 0 && <div className="text-[12px] font-semibold text-st-scrap">{rupees(m.due)} due</div>}
               </div>
+            ),
+          },
+          { key: "status", header: "Payment", sort: (x) => x.m.due, cell: (x) => <MoneyPill status={x.m.status} /> },
+          {
+            key: "amount",
+            header: "Amount",
+            align: "right",
+            sort: (x) => x.m.value,
+            cell: (x) => (
+              <div className="leading-tight">
+                <div className="font-semibold">{rupees(x.m.value)}</div>
+                {x.m.due > 0 && <div className="text-[12px] font-semibold text-st-scrap">{rupees(x.m.due)} due</div>}
+              </div>
+            ),
+          },
+          {
+            key: "share",
+            header: "",
+            align: "right",
+            cell: (x) => (
               <button
-                onClick={() => shareOnWhatsApp(s, b, settings?.shopName ?? "our shop")}
-                className="grid size-10 shrink-0 place-items-center rounded-xl bg-st-ready-bg text-st-ready transition hover:brightness-95"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  share(x.s);
+                }}
+                className="inline-grid size-9 place-items-center rounded-xl bg-st-ready-bg text-st-ready transition hover:brightness-95"
                 aria-label="Share on WhatsApp"
                 title="Share on WhatsApp"
               >
-                <MessageCircle className="size-5" />
+                <MessageCircle className="size-[18px]" />
               </button>
-            </li>
-          );
-        })}
-        {!list.length && <li className="rounded-2xl border border-dashed border-line bg-surface px-5 py-12 text-center text-ink-3">No bills {q || pending ? "match" : "on this day"}.</li>}
-      </ul>
+            ),
+          },
+        ]}
+        card={(x) => (
+          <div className="flex items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <span className="truncate font-semibold">{name(x.s)}</span>
+                <MoneyPill status={x.m.status} className="px-2 py-0.5 text-[11.5px]" />
+              </div>
+              <div className="truncate text-[12.5px] text-ink-3">
+                {x.s.code} · {new Date(x.s.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} · {x.s.lines.length === 1 ? x.s.lines[0].description.split(" · ")[0] : `${x.s.lines.length} phones`}
+              </div>
+            </div>
+            <div className="text-right">
+              <div className="font-semibold">{rupees(x.m.value)}</div>
+              {x.m.due > 0 && <div className="text-[12px] font-semibold text-st-scrap">{rupees(x.m.due)} due</div>}
+            </div>
+          </div>
+        )}
+      />
     </div>
   );
 }

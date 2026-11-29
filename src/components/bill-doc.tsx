@@ -24,7 +24,7 @@ export function BillDoc({
   const pays = payments.filter((p) => p.saleId === sale.id);
   const date = new Date(sale.at).toLocaleString("en-IN", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
   return (
-    <div className={cn("print-bill rounded-[var(--radius-panel)] border border-line bg-surface p-6 sm:p-8", className)}>
+    <div className={cn("print-bill card p-6 sm:p-8", className)}>
       <div className="flex items-start justify-between gap-4 border-b border-line pb-5">
         <div>
           <div className="font-display text-2xl font-bold">{settings.shopName}</div>

@@ -23,7 +23,7 @@ function SettingsForm({ initial }: { initial: Settings }) {
   const [s, setS] = useState(initial);
   const [busy, setBusy] = useState(false);
   return (
-    <div className="max-w-2xl space-y-4 rounded-[var(--radius-panel)] border border-line bg-surface p-5 sm:p-6">
+    <div className="max-w-2xl space-y-4 card p-5 sm:p-6">
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Shop name">
           <Input value={s.shopName} onChange={(e) => setS({ ...s, shopName: e.target.value })} />

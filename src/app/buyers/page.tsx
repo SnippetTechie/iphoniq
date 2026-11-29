@@ -17,6 +17,7 @@ import { Choice } from "@/components/phone-form";
 import { blankBuyer } from "@/components/buyer-picker";
 import type { BuyerInput } from "@/server/service";
 import { cn } from "@/lib/utils";
+import { DataTable, TableTabs } from "@/components/ui/data-table";
 
 export default function BuyersPage() {
   const buyers = useStore((s) => s.buyers);
@@ -59,62 +60,78 @@ export default function BuyersPage() {
           </Button>
         }
       />
-      <div className="flex flex-wrap gap-2">
+      <TableTabs
+        value={kind}
+        onChange={setKind}
+        tabs={[
+          { value: "all", label: "All buyers", count: buyers.length },
+          { value: "b2b", label: "Businesses (B2B)", count: buyers.filter((b) => b.kind === "b2b").length },
+          { value: "b2c", label: "Customers (B2C)", count: buyers.filter((b) => b.kind === "b2c").length },
+        ]}
+      />
+      <div className="my-4 flex flex-wrap gap-2">
         <div className="relative min-w-[220px] flex-1">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-ink-3" />
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Name, shop, mobile or area" className="pl-10" />
         </div>
-        {(["all", "b2b", "b2c"] as const).map((k) => (
-          <button key={k} onClick={() => setKind(k)} className={cn("rounded-[11px] border px-4 text-sm font-semibold", kind === k ? "border-ink bg-ink text-white" : "border-line bg-surface text-ink-2")}>
-            {k === "all" ? "All" : k.toUpperCase()}
-          </button>
-        ))}
         <button onClick={() => setDues(!dues)} className={cn("rounded-[11px] border px-4 text-sm font-semibold", dues ? "border-ink bg-ink text-white" : "border-line bg-surface text-ink-2")}>
           Owes money
         </button>
       </div>
 
-      <div className="mt-4 overflow-x-auto rounded-[var(--radius-panel)] border border-line bg-surface">
-        <table className="w-full min-w-[640px] text-[14px]">
-          <thead>
-            <tr className="border-b border-line text-left text-[12px] uppercase tracking-wider text-ink-3">
-              <th className="px-4 py-3 font-semibold">Buyer</th>
-              <th className="px-4 py-3 font-semibold">Mobile</th>
-              <th className="px-4 py-3 text-right font-semibold">Phones bought</th>
-              <th className="px-4 py-3 text-right font-semibold">Total</th>
-              <th className="px-4 py-3 text-right font-semibold">To collect</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.b.id} onClick={() => setOpen(r.b)} className="cursor-pointer border-b border-line-soft last:border-0 hover:bg-mist">
-                <td className="px-4 py-3">
-                  <div className="flex items-center gap-2 font-semibold">
-                    {r.b.kind === "b2b" ? <Building2 className="size-4 text-brand" /> : <UserRound className="size-4 text-ink-3" />}
-                    {buyerLabel(r.b)}
-                  </div>
+      <DataTable
+        key={`${kind}-${q}-${dues}`}
+        rows={rows}
+        rowKey={(r) => r.b.id}
+        onRowClick={(r) => setOpen(r.b)}
+        empty="No buyers match."
+        columns={[
+          {
+            key: "buyer",
+            header: "Buyer",
+            sort: (r) => buyerLabel(r.b),
+            cell: (r) => (
+              <div className="flex items-center gap-3">
+                <span className={cn("grid size-9 place-items-center rounded-full", r.b.kind === "b2b" ? "bg-brand-soft text-brand" : "bg-mist text-ink-2")}>
+                  {r.b.kind === "b2b" ? <Building2 className="size-4" /> : <UserRound className="size-4" />}
+                </span>
+                <div className="leading-tight">
+                  <div className="font-semibold">{buyerLabel(r.b)}</div>
                   <div className="text-[12.5px] text-ink-3">
                     {r.b.kind === "b2b" ? `${r.b.name} · ` : ""}
                     {r.b.area}
-                    {r.last && ` · last ${shortDate(r.last)}`}
                   </div>
-                </td>
-                <td className="px-4 py-3 text-ink-2">{r.b.phone}</td>
-                <td className="px-4 py-3 text-right">{r.phones}</td>
-                <td className="px-4 py-3 text-right font-semibold">{rupees(r.value)}</td>
-                <td className={cn("px-4 py-3 text-right font-semibold", r.due > 0 ? "text-st-scrap" : "text-ink-3")}>{r.due > 0 ? rupees(r.due) : "—"}</td>
-              </tr>
-            ))}
-            {!rows.length && (
-              <tr>
-                <td colSpan={5} className="px-4 py-12 text-center text-ink-3">
-                  No buyers match.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+                </div>
+              </div>
+            ),
+          },
+          { key: "phone", header: "Mobile", cell: (r) => <span className="text-ink-2">{r.b.phone}</span> },
+          { key: "last", header: "Last bought", sort: (r) => (r.last ? Date.parse(r.last) : 0), cell: (r) => <span className="text-ink-2">{r.last ? shortDate(r.last) : "—"}</span> },
+          { key: "phones", header: "Phones", align: "right", sort: (r) => r.phones, cell: (r) => r.phones },
+          { key: "value", header: "Total", align: "right", sort: (r) => r.value, cell: (r) => <b>{rupees(r.value)}</b> },
+          {
+            key: "due",
+            header: "To collect",
+            align: "right",
+            sort: (r) => r.due,
+            cell: (r) => (r.due > 0 ? <span className="rounded-full bg-st-scrap-bg px-2.5 py-1 text-[12.5px] font-semibold text-st-scrap">{rupees(r.due)}</span> : <span className="text-ink-3">—</span>),
+          },
+        ]}
+        card={(r) => (
+          <div className="flex items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="truncate font-semibold">{buyerLabel(r.b)}</div>
+              <div className="text-[12.5px] text-ink-3">
+                {r.b.kind.toUpperCase()} · {r.b.phone} · {r.phones} phones
+              </div>
+            </div>
+            <div className="text-right">
+              <div className="font-semibold">{rupees(r.value)}</div>
+              {r.due > 0 && <div className="text-[12px] font-semibold text-st-scrap">{rupees(r.due)} due</div>}
+            </div>
+          </div>
+        )}
+      />
 
       <Sheet open={!!open} onOpenChange={(o) => !o && setOpen(null)} title="Buyer">
         {open && <BuyerDetail buyer={open} onEdit={() => setEdit({ ...open })} />}

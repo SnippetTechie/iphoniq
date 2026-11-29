@@ -69,7 +69,7 @@ export default function ImportPage() {
         </section>
       )}
 
-      <section className="rounded-[var(--radius-panel)] border border-line bg-surface p-5 sm:p-6">
+      <section className="card p-5 sm:p-6">
         <h2 className="font-display text-lg font-bold">{dataMode === "sample" ? "Step 2 · " : ""}Upload the stock sheet</h2>
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-brand px-5 py-3 font-semibold text-white hover:bg-brand-deep">

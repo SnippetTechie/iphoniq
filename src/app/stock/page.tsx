@@ -1,25 +1,26 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Download, Search, X } from "lucide-react";
+import { BatteryMedium, Download, Lock, Search, ShieldAlert, X } from "lucide-react";
 import { useStore } from "@/lib/data/store";
 import { useUI } from "@/lib/ui-store";
 import { can } from "@/lib/roles";
 import { daysInStock, searchPhones, sum } from "@/lib/data/selectors";
-import { ageMonths } from "@/lib/data/rules";
-import { CONDITIONS, CONTENTS, STATUS, STATUS_ORDER, type Location, type PhoneStatus, type Stage } from "@/lib/data/types";
+import { ageMonths, sellProblems } from "@/lib/data/rules";
+import { CONDITIONS, CONTENTS, phoneTitle, STATUS, STATUS_ORDER, type Location, type Phone, type PhoneStatus } from "@/lib/data/types";
 import { downloadSheet } from "@/lib/data/excel";
 import { count, localDay, rupees, rupeesShort } from "@/lib/format";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/fields";
+import { Input, Select } from "@/components/ui/fields";
 import { ScanButton } from "@/components/scan-button";
-import { PhoneRow } from "@/components/phone-row";
-import { StatusDot } from "@/components/pills";
-import { cn } from "@/lib/utils";
+import { DataTable, TableTabs, type Column } from "@/components/ui/data-table";
+import { PhoneGlyph } from "@/components/phone-glyph";
+import { GradeBadge, Imei, StatusDot, StatusPill } from "@/components/pills";
 import { cleanImei } from "@/lib/imei";
+import { cn } from "@/lib/utils";
 
-const PAGE = 60;
+type Tab = "in_stock" | "sold" | "all" | "attention";
 
 export default function StockPage() {
   const user = useStore((s) => s.user)!;
@@ -28,24 +29,23 @@ export default function StockPage() {
   const showCost = can(user.role, "viewMoney");
 
   const [q, setQ] = useState("");
-  const [stage, setStage] = useState<Stage | "all">("in_stock");
+  const [tab, setTab] = useState<Tab>("in_stock");
   const [status, setStatus] = useState<PhoneStatus | "all">("all");
   const [loc, setLoc] = useState<Location | "all">("all");
-  const [old, setOld] = useState(false);
-  const [limit, setLimit] = useState(PAGE);
+  const [brand, setBrand] = useState("all");
 
   const inStock = useMemo(() => phones.filter((p) => p.stage === "in_stock"), [phones]);
+  const attention = useMemo(() => inStock.filter((p) => sellProblems(p).length || daysInStock(p) >= 30), [inStock]);
+  const brands = useMemo(() => [...new Set(phones.map((p) => p.brand))].sort(), [phones]);
+
   const list = useMemo(() => {
-    const base = phones
-      .filter((p) => stage === "all" || p.stage === stage)
+    const base = (tab === "in_stock" ? inStock : tab === "sold" ? phones.filter((p) => p.stage === "sold") : tab === "attention" ? attention : phones)
       .filter((p) => status === "all" || p.status === status)
       .filter((p) => loc === "all" || p.location === loc)
-      .filter((p) => !old || (p.stage === "in_stock" && daysInStock(p) >= 30));
+      .filter((p) => brand === "all" || p.brand === brand);
     const found = searchPhones(base, q);
     return q.trim() ? found : [...found].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-  }, [phones, stage, status, loc, old, q]);
-
-  const byStatus = STATUS_ORDER.map((s) => ({ s, n: inStock.filter((p) => p.status === s).length }));
+  }, [phones, inStock, attention, tab, status, loc, brand, q]);
 
   function exportList() {
     downloadSheet(
@@ -74,6 +74,112 @@ export default function StockPage() {
     );
   }
 
+  const columns: Column<Phone>[] = [
+    {
+      key: "phone",
+      header: "Phone",
+      sort: (p) => phoneTitle(p),
+      cell: (p) => (
+        <div className="flex min-w-[190px] items-center gap-3">
+          <PhoneGlyph colour={p.colour} />
+          <div className="min-w-0">
+            <div className="truncate font-semibold">{p.model}</div>
+            <div className="truncate text-[12.5px] text-ink-3">
+              {p.storage >= 1024 ? `${p.storage / 1024} TB` : `${p.storage} GB`} · {p.colour}
+              {p.ram ? ` · ${p.ram} GB RAM` : ""}
+            </div>
+          </div>
+        </div>
+      ),
+    },
+    { key: "imei", header: "IMEI", cell: (p) => <Imei imei={p.imei1} /> },
+    {
+      key: "status",
+      header: "Status",
+      sort: (p) => STATUS_ORDER.indexOf(p.status),
+      cell: (p) => (
+        <div className="flex flex-col items-start gap-1">
+          <StatusPill status={p.status} />
+          <span className="text-[12px] text-ink-3">{CONTENTS[p.contents]}</span>
+        </div>
+      ),
+    },
+    {
+      key: "cond",
+      header: "Condition",
+      sort: (p) => (p.grade ?? "") + String(200 - (p.battery ?? 100)).padStart(3, "0"),
+      cell: (p) =>
+        p.status === "pre_owned" || p.status === "activated" ? (
+          <div className="flex items-center gap-2">
+            {p.grade && <GradeBadge grade={p.grade} />}
+            <div className="min-w-0 leading-tight">
+              <div className="text-[13px] font-semibold">{p.condition ? CONDITIONS[p.condition] : "Unused"}</div>
+              <div className="flex items-center gap-1.5 text-[12px] text-ink-3">
+                {p.battery && (
+                  <span className={cn("inline-flex items-center gap-0.5 font-semibold", p.battery < 80 ? "text-st-scrap" : "text-ink-2")}>
+                    <BatteryMedium className="size-3" />
+                    {p.battery}%
+                  </span>
+                )}
+                {p.activatedOn && <span>· {ageMonths(p.activatedOn)} mo old</span>}
+              </div>
+              {p.conditionNote && (
+                <div className="max-w-[170px] truncate text-[12px] italic text-ink-3" title={p.conditionNote}>
+                  {p.conditionNote}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          <span className="text-[13px] text-ink-3">New</span>
+        ),
+    },
+    {
+      key: "days",
+      header: "In stock",
+      sort: (p) => (p.stage === "in_stock" ? daysInStock(p) : -1),
+      cell: (p) => {
+        const blocked = p.stage === "in_stock" ? sellProblems(p) : [];
+        if (p.stage === "sold") return <span className="rounded-full bg-st-sold-bg px-2 py-0.5 text-[12px] font-semibold text-st-sold">Sold</span>;
+        return (
+          <div className="leading-tight">
+            <div className={cn("text-[13px] font-semibold", daysInStock(p) >= 30 && "text-st-booked")}>{daysInStock(p)} days</div>
+            {blocked.length > 0 ? (
+              <div className="inline-flex items-center gap-1 text-[12px] font-semibold text-st-repair" title={blocked.join(" · ")}>
+                {blocked[0].startsWith("Find") ? <Lock className="size-3" /> : <ShieldAlert className="size-3" />} can&apos;t sell
+              </div>
+            ) : (
+              <div className="text-[12px] text-ink-3">{p.location}</div>
+            )}
+          </div>
+        );
+      },
+    },
+    ...(showCost
+      ? [
+          {
+            key: "cost",
+            header: "Bought",
+            align: "right",
+            sort: (p: Phone) => p.cost,
+            cell: (p: Phone) => <span className="text-ink-2">{rupees(p.cost)}</span>,
+          } satisfies Column<Phone>,
+        ]
+      : []),
+    {
+      key: "price",
+      header: "Selling",
+      align: "right",
+      sort: (p) => (p.stage === "sold" ? p.soldPrice ?? p.price : p.price),
+      cell: (p) => (
+        <div className="leading-tight">
+          <div className="font-semibold">{rupees(p.stage === "sold" ? p.soldPrice ?? p.price : p.price)}</div>
+          {showCost && <div className="text-[12px] text-st-ready">+{rupees((p.stage === "sold" ? p.soldPrice ?? p.price : p.price) - p.cost)}</div>}
+        </div>
+      ),
+    },
+  ];
+
   return (
     <div>
       <PageHeader
@@ -83,47 +189,82 @@ export default function StockPage() {
             <b className="text-ink">{count(inStock.length)} phones</b> in stock
             {showCost && (
               <>
-                {" "}· worth <b className="text-ink">{rupeesShort(sum(inStock, (p) => p.cost))}</b> bought, <b className="text-ink">{rupeesShort(sum(inStock, (p) => p.price))}</b> to sell
+                {" "}· bought for <b className="text-ink">{rupeesShort(sum(inStock, (p) => p.cost))}</b>, sells for <b className="text-ink">{rupeesShort(sum(inStock, (p) => p.price))}</b>
               </>
             )}
           </>
         }
         actions={
           <Button variant="outline" onClick={exportList} disabled={!list.length}>
-            <Download /> Excel
+            <Download /> Export Excel
           </Button>
         }
       />
 
-      <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-        {byStatus.map(({ s, n }) => (
-          <button
-            key={s}
-            onClick={() => {
-              setStatus(status === s ? "all" : s);
-              setStage("in_stock");
-            }}
-            className={cn("rounded-2xl border bg-surface px-4 py-3 text-left transition", status === s ? "border-brand ring-2 ring-brand/15" : "border-line hover:border-ink-3")}
-          >
-            <span className="flex items-center gap-2 text-[13px] font-semibold text-ink-2">
-              <StatusDot status={s} /> {STATUS[s].short}
-            </span>
-            <span className="font-display text-[26px] font-bold">{n}</span>
-          </button>
-        ))}
+      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {STATUS_ORDER.map((s) => {
+          const n = inStock.filter((p) => p.status === s).length;
+          const on = status === s;
+          return (
+            <button
+              key={s}
+              onClick={() => setStatus(on ? "all" : s)}
+              className={cn("card flex items-center justify-between px-4 py-3 text-left transition", on ? "border-brand ring-2 ring-brand/15" : "hover:border-line")}
+            >
+              <span>
+                <span className="flex items-center gap-2 text-[13px] font-semibold text-ink-2">
+                  <StatusDot status={s} /> {STATUS[s].short}
+                </span>
+                <span className="font-display text-[24px] font-bold">{n}</span>
+              </span>
+              {showCost && <span className="text-[12.5px] text-ink-3">{rupeesShort(sum(inStock.filter((p) => p.status === s), (p) => p.price))}</span>}
+            </button>
+          );
+        })}
       </div>
 
-      <div className="flex gap-2">
-        <div className="relative flex-1">
+      <TableTabs
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { value: "in_stock", label: "In stock", count: inStock.length },
+          { value: "attention", label: "Needs attention", count: attention.length },
+          { value: "sold", label: "Sold", count: phones.length - inStock.length },
+          { value: "all", label: "All", count: phones.length },
+        ]}
+      />
+
+      <div className="my-4 flex flex-wrap gap-2">
+        <div className="relative min-w-[240px] flex-1">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-ink-3" />
-          <Input value={q} onChange={(e) => { setQ(e.target.value); setLimit(PAGE); }} placeholder="Last digits of IMEI, or “15 pro blue”" className="h-12 pl-10" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Last digits of IMEI, or “15 pro blue”" className="pl-10" />
           {q && (
             <button onClick={() => setQ("")} className="absolute right-3 top-1/2 -translate-y-1/2 text-ink-3" aria-label="Clear">
               <X className="size-4" />
             </button>
           )}
         </div>
+        <Select value={brand} onChange={(e) => setBrand(e.target.value)} className="w-36" aria-label="Brand">
+          <option value="all">All brands</option>
+          {brands.map((b) => (
+            <option key={b}>{b}</option>
+          ))}
+        </Select>
+        <Select value={status} onChange={(e) => setStatus(e.target.value as PhoneStatus | "all")} className="w-40" aria-label="Status">
+          <option value="all">Any status</option>
+          {STATUS_ORDER.map((s) => (
+            <option key={s} value={s}>
+              {STATUS[s].short}
+            </option>
+          ))}
+        </Select>
+        <Select value={loc} onChange={(e) => setLoc(e.target.value as Location | "all")} className="w-40" aria-label="Location">
+          <option value="all">Shop + godown</option>
+          <option>Shop</option>
+          <option>Godown</option>
+        </Select>
         <ScanButton
+          className="h-11"
           onScan={(t) => {
             const imei = cleanImei(t);
             const hit = phones.find((p) => p.imei1 === imei || p.imei2 === imei);
@@ -133,61 +274,40 @@ export default function StockPage() {
         />
       </div>
 
-      <div className="mt-3 flex flex-wrap gap-2 text-[13.5px]">
-        {(
-          [
-            ["in_stock", "In stock"],
-            ["sold", "Sold"],
-            ["all", "All"],
-          ] as const
-        ).map(([v, l]) => (
-          <Chip key={v} on={stage === v} onClick={() => setStage(v)}>
-            {l}
-          </Chip>
-        ))}
-        <span className="mx-1 w-px bg-line" />
-        {(["all", "Shop", "Godown"] as const).map((v) => (
-          <Chip key={v} on={loc === v} onClick={() => setLoc(v)}>
-            {v === "all" ? "Shop + godown" : v}
-          </Chip>
-        ))}
-        <span className="mx-1 w-px bg-line" />
-        <Chip on={old} onClick={() => setOld(!old)}>
-          30+ days in stock
-        </Chip>
-      </div>
-
-      <div className="mt-4 rounded-[var(--radius-panel)] border border-line bg-surface p-2">
-        {list.length ? (
-          <>
-            <div className="divide-y divide-line-soft">
-              {list.slice(0, limit).map((p) => (
-                <PhoneRow key={p.id} p={p} showCost={showCost} onClick={() => openPhone(p.id)} />
-              ))}
+      <DataTable
+        key={`${tab}-${status}-${loc}-${brand}-${q}`}
+        rows={list}
+        columns={columns}
+        rowKey={(p) => p.id}
+        onRowClick={(p) => openPhone(p.id)}
+        empty="No phones match these filters."
+        footer={showCost && list.length ? `Selling value ${rupees(sum(list, (p) => (p.stage === "sold" ? p.soldPrice ?? p.price : p.price)))}` : undefined}
+        card={(p) => {
+          const blocked = p.stage === "in_stock" ? sellProblems(p) : [];
+          return (
+            <div className="flex items-center gap-3">
+              <PhoneGlyph colour={p.colour} />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="truncate font-semibold">{phoneTitle(p)}</span>
+                </div>
+                <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                  <StatusPill status={p.status} className="px-2 py-0.5 text-[11.5px]" />
+                  {p.grade && <GradeBadge grade={p.grade} className="size-5 text-[11px]" />}
+                  {p.battery && p.status === "pre_owned" && <span className={cn("text-[12px] font-semibold", p.battery < 80 ? "text-st-scrap" : "text-ink-3")}>{p.battery}%</span>}
+                  {p.stage === "sold" && <span className="text-[12px] font-semibold text-st-sold">Sold</span>}
+                  {blocked.length > 0 && <span className="text-[12px] font-semibold text-st-repair">can&apos;t sell</span>}
+                </div>
+                <Imei imei={p.imei1} className="text-[12px]" />
+              </div>
+              <div className="text-right">
+                <div className="font-semibold">{rupees(p.stage === "sold" ? p.soldPrice ?? p.price : p.price)}</div>
+                {showCost && <div className="text-[12px] text-ink-3">{rupees(p.cost)}</div>}
+              </div>
             </div>
-            {list.length > limit && (
-              <button onClick={() => setLimit(limit + PAGE)} className="w-full py-3 text-sm font-semibold text-brand">
-                Show more ({count(list.length - limit)} left)
-              </button>
-            )}
-          </>
-        ) : (
-          <p className="px-4 py-12 text-center text-ink-3">No phones match.</p>
-        )}
-      </div>
-      {showCost && list.length > 0 && (
-        <p className="mt-3 text-right text-[13px] text-ink-3">
-          Showing {count(list.length)} · selling value {rupees(sum(list, (p) => p.price))}
-        </p>
-      )}
+          );
+        }}
+      />
     </div>
-  );
-}
-
-function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button onClick={onClick} className={cn("rounded-full border px-3 py-1.5 font-semibold transition", on ? "border-ink bg-ink text-white" : "border-line bg-surface text-ink-2 hover:border-ink-3")}>
-      {children}
-    </button>
   );
 }

@@ -97,7 +97,7 @@ export default function AddStockPage() {
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
         <div className="space-y-6">
-          <section className="rounded-[var(--radius-panel)] border border-line bg-surface p-5 sm:p-6">
+          <section className="card p-5 sm:p-6">
             <h2 className="font-display text-lg font-bold">1 · Bought from</h2>
             {suppliers.length > 0 && (
               <Choice
@@ -128,7 +128,7 @@ export default function AddStockPage() {
             </div>
           </section>
 
-          <section className="rounded-[var(--radius-panel)] border border-line bg-surface p-5 sm:p-6">
+          <section className="card p-5 sm:p-6">
             <h2 className="font-display text-lg font-bold">2 · Phone {list.length + 1}</h2>
             <div className="mt-4">
               <PhoneFields value={draft} onChange={setDraft} showCost imeiRef={imeiRef} />
@@ -143,7 +143,7 @@ export default function AddStockPage() {
         </div>
 
         <aside className="space-y-4 xl:sticky xl:top-8 xl:self-start">
-          <section className="rounded-[var(--radius-panel)] border border-line bg-surface p-5">
+          <section className="card p-5">
             <div className="flex items-baseline justify-between">
               <h2 className="font-display text-lg font-bold">This purchase</h2>
               <span className="text-ink-3">{list.length} phones</span>

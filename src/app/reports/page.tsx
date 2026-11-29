@@ -172,7 +172,7 @@ export default function ReportsPage() {
         ))}
       </div>
 
-      <div className="mt-3 overflow-x-auto rounded-[var(--radius-panel)] border border-line bg-surface">
+      <div className="mt-3 overflow-x-auto card">
         {view === "phone" ? (
           <table className="w-full min-w-[720px] text-[14px]">
             <thead>
@@ -237,7 +237,7 @@ export default function ReportsPage() {
 
 function Kpi({ label, value, sub, good }: { label: string; value: string; sub?: string; good?: boolean }) {
   return (
-    <div className="rounded-[var(--radius-panel)] border border-line bg-surface p-4">
+    <div className="card p-4">
       <div className="text-[13px] font-semibold text-ink-3">{label}</div>
       <div className={cn("font-display mt-1 text-[24px] font-bold", good && "text-st-ready")}>{value}</div>
       {sub && <div className="text-[12.5px] text-ink-3">{sub}</div>}
