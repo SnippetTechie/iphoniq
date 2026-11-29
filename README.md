@@ -34,7 +34,7 @@ To start completely fresh, stop the app and delete the `.data` folder.
 
 Row Level Security is switched on for every table, so Supabase's public API can't read anything. Only this app's server talks to the database.
 `supabase/schema.sql` has the same tables if you'd rather create them by hand in the SQL editor.
-`vercel.json` pins the server to Mumbai (`bom1`); keep the Supabase project in Mumbai (`ap-south-1`) too, so pages stay fast.
+`vercel.json` pins the server to Tokyo (`hnd1`), next to the Supabase database (`ap-northeast-1`). If the database ever moves, change this region to match.
 
 ## What's inside (Phase 1)
 
