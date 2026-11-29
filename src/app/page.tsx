@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { BatteryWarning, Clock, HandCoins, IndianRupee, Lock, ShieldAlert, Smartphone, TrendingUp, Wallet } from "lucide-react";
+import { BatteryWarning, ClipboardList, Clock, HandCoins, IndianRupee, Lock, ShieldAlert, Smartphone, TrendingUp, Wallet } from "lucide-react";
 import { useStore } from "@/lib/data/store";
 import { useUI } from "@/lib/ui-store";
 import { daysAgo, daysInStock, purchaseMoney, saleMoney, soldLines, startOfDay, startOfMonth, sum } from "@/lib/data/selectors";
@@ -50,7 +50,9 @@ export default function Dashboard() {
     const stock = phones.filter((p) => p.stage === "in_stock");
     const toCollect = sum(sales, (s) => saleMoney(s, payments, returns).due);
     const owe = purchases.map((p) => ({ p, m: purchaseMoney(p, supplierPayments) })).filter((x) => x.m.due > 0);
-    const blocked = stock.filter((p) => sellProblems(p).length);
+    // phones with details missing get one summary line; the rest are listed one by one
+    const incomplete = stock.filter((p) => p.missing.length);
+    const blocked = stock.filter((p) => !p.missing.length && sellProblems(p).length);
     const old = stock.filter((p) => daysInStock(p) >= 30).sort((a, b) => daysInStock(b) - daysInStock(a));
     const weakBattery = stock.filter((p) => p.status === "pre_owned" && (p.battery ?? 100) < 80);
     const models = new Map<string, { n: number; amount: number; colour: string }>();
@@ -74,6 +76,7 @@ export default function Dashboard() {
       toCollect,
       owe,
       blocked,
+      incomplete,
       old,
       weakBattery,
       topModels: [...models.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, 5),
@@ -90,7 +93,7 @@ export default function Dashboard() {
   const todayAmount = sum(d.today, (l) => l.line.price);
   const monthProfit = sum(d.month, (l) => l.profit);
   const recent = useMemo(() => [...sales].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 6), [sales]);
-  const alerts = d.blocked.length + d.old.length + late.length + d.weakBattery.length;
+  const alerts = d.blocked.length + d.old.length + late.length + d.weakBattery.length + (d.incomplete.length ? 1 : 0);
   const buyerName = (id: string) => {
     const b = buyers.find((x) => x.id === id);
     return b ? buyerLabel(b) : "Buyer";
@@ -228,6 +231,16 @@ export default function Dashboard() {
             <p className="px-3 py-8 text-center text-[14px] text-ink-3">All clear. Nothing waiting on you.</p>
           ) : (
             <ul className="max-h-[300px] space-y-0.5 overflow-y-auto">
+              {d.incomplete.length > 0 && (
+                <Alert
+                  icon={ClipboardList}
+                  tone="bad"
+                  title={`${d.incomplete.length} phone${d.incomplete.length === 1 ? " needs" : "s need"} details`}
+                  sub="From the Excel import. They can't be sold until filled in"
+                  href="/stock?tab=details"
+                  cta="Fill in"
+                />
+              )}
               {d.blocked.map((p) => (
                 <Alert key={p.id} icon={sellProblems(p)[0].startsWith("Find") ? Lock : ShieldAlert} tone="bad" title={phoneTitle(p)} sub={sellProblems(p)[0]} onClick={() => openPhone(p.id, "edit")} cta="Fix" />
               ))}

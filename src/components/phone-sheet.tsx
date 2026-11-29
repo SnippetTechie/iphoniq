@@ -12,7 +12,7 @@ import { Field, Input, Textarea } from "@/components/ui/fields";
 import { GradeBadge, StatusPill } from "@/components/pills";
 import { PhoneFields, Problems } from "@/components/phone-form";
 import { phoneFacts } from "@/components/phone-row";
-import { ageMonths, phoneProblems, sellProblems, type PhoneInput } from "@/lib/data/rules";
+import { ageMonths, phoneIssues, sellProblems, type PhoneInput } from "@/lib/data/rules";
 import { buyerLabel, CONDITIONS, phoneTitle, STATUS, SUPPLIER_KINDS, type Phone } from "@/lib/data/types";
 import { prettyImei, imeiTail } from "@/lib/imei";
 import { dateTime, rupees, shortDate } from "@/lib/format";
@@ -147,7 +147,7 @@ function ViewPhone({ phone: p, showCost, onEdit, onReturn }: { phone: Phone; sho
 
       {blocked.length > 0 && (
         <div className="mt-4 rounded-xl bg-st-repair-bg px-4 py-3 text-[14px] text-st-repair">
-          <b>Can&apos;t sell yet.</b> {blocked.join(". ")}.{can(user.role, "editPhone") ? " Tap Edit once it's done." : " Ask the manager."}
+          <b>Can&apos;t sell yet.</b> {blocked.join(". ")}.{can(user.role, "editPhone") ? " Tap Edit to fill it in." : " Ask the manager."}
         </div>
       )}
 
@@ -205,16 +205,26 @@ function EditPhone({ phone, onDone, showCost }: { phone: Phone; onDone: () => vo
   const updatePhone = useStore((s) => s.updatePhone);
   const [v, setV] = useState<PhoneInput>(toInput(phone));
   const [busy, setBusy] = useState(false);
-  const problems = phoneProblems(v);
+  const { hard, missing } = phoneIssues(v);
   return (
     <div className="mt-5">
       <PhoneFields value={v} onChange={setV} showCost={showCost} lockIdentity={phone.stage === "sold"} />
       <div className="mt-4">
-        <Problems list={problems} />
+        <Problems list={hard} />
+        {!hard.length && missing.length > 0 && (
+          <div className="rounded-xl border border-st-booked/30 bg-st-booked-bg/50 px-4 py-3 text-[13.5px] text-st-booked">
+            <b>You can save now.</b> The phone stays unsellable until these are filled in:
+            <ul className="mt-1 list-disc pl-5">
+              {missing.map((m) => (
+                <li key={m}>{m}</li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
       <div className="mt-4 flex gap-2">
         <Button
-          disabled={busy || problems.length > 0}
+          disabled={busy || hard.length > 0}
           onClick={async () => {
             setBusy(true);
             const res = await updatePhone({ ...v, id: phone.id });

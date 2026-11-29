@@ -4,7 +4,7 @@ import type { Q } from "./db";
 import { one, phonesByIds, salesByIds, staffList, getSettings, type Patch } from "./repo";
 import { hashPin } from "./pin";
 import { TABLES_IN_DELETE_ORDER } from "./schema";
-import { normalisePhone, phoneProblems, sellProblems, type PhoneInput } from "@/lib/data/rules";
+import { normalisePhone, phoneIssues, sellProblems, type PhoneInput } from "@/lib/data/rules";
 import {
   buyerLabel,
   phoneTitle,
@@ -153,12 +153,23 @@ export type PurchaseInput = {
   phones: PhoneInput[];
 };
 
-export async function addPurchase(q: Q, u: User, input: PurchaseInput, opts: { quietPhones?: boolean } = {}): Promise<Patch & { purchaseCode: string }> {
+/**
+ * `allowIncomplete` (Excel import only): phones with details still missing come in marked as such and can't be sold
+ * until they're filled in. Adding stock by hand always needs a complete phone.
+ */
+export async function addPurchase(
+  q: Q,
+  u: User,
+  input: PurchaseInput,
+  opts: { quietPhones?: boolean; allowIncomplete?: boolean } = {},
+): Promise<Patch & { purchaseCode: string }> {
   if (!input.phones?.length) throw new UserError("Add at least one phone");
   const phones = input.phones.map(normalisePhone);
-  phones.forEach((p, i) => {
-    const probs = phoneProblems(p);
+  const missing = phones.map((p, i) => {
+    const { hard, missing, short } = phoneIssues(p);
+    const probs = opts.allowIncomplete ? hard : [...hard, ...missing];
     if (probs.length) throw new UserError(`${input.phones.length > 1 ? `Phone ${i + 1}: ` : ""}${probs[0]}`);
+    return short;
   });
   await assertImeisFree(q, phones);
 
@@ -177,16 +188,16 @@ export async function addPurchase(q: Q, u: User, input: PurchaseInput, opts: { q
   );
 
   const ids: string[] = [];
-  for (const p of phones) {
+  for (const [i, p] of phones.entries()) {
     const id = newId("ph");
     ids.push(id);
     await q.query(
       `insert into phones (id, imei1, imei2, purchase_id, brand, model, storage, ram, colour, status, contents, grade, condition, condition_note,
-        battery, activated_on, warranty_until, lock_off, blacklist_checked, cost, price, stage, location, added_at, updated_at)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,'in_stock',$22,$23,$23)`,
+        battery, activated_on, warranty_until, lock_off, blacklist_checked, cost, price, stage, location, added_at, updated_at, missing)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,'in_stock',$22,$23,$23,$24)`,
       [id, p.imei1, p.imei2 ?? null, pid, p.brand, p.model, p.storage, p.ram ?? null, p.colour, p.status, p.contents, p.grade ?? null,
         p.condition ?? null, p.conditionNote ?? null, p.battery ?? null, p.activatedOn ?? null, p.warrantyUntil ?? null, p.lockOff,
-        p.blacklistChecked, p.cost, p.price, p.location, date],
+        p.blacklistChecked, p.cost, p.price, p.location, date, missing[i]],
     );
     if (!opts.quietPhones) await phoneEvent(q, u, id, "added", `Added from ${supplier.name} (${code})`, date);
   }
@@ -217,15 +228,16 @@ export async function updatePhone(q: Q, u: User, input: PhoneInput & { id: strin
   if (!before) throw new UserError("That phone no longer exists");
   const p = normalisePhone(input);
   if (before.stage === "sold" && (p.imei1 !== before.imei1 || p.cost !== before.cost)) throw new UserError("A sold phone's IMEI and buying price can't be changed");
-  const probs = phoneProblems(p);
-  if (probs.length) throw new UserError(probs[0]);
+  // details can be filled in a bit at a time; the phone stays unsellable until nothing is missing
+  const { hard, short: missing } = phoneIssues(p);
+  if (hard.length) throw new UserError(hard[0]);
   await assertImeisFree(q, [p], before.id);
   await q.query(
     `update phones set imei1=$2, imei2=$3, brand=$4, model=$5, storage=$6, ram=$7, colour=$8, status=$9, contents=$10, grade=$11, condition=$12,
-      condition_note=$13, battery=$14, activated_on=$15, warranty_until=$16, lock_off=$17, blacklist_checked=$18, cost=$19, price=$20, location=$21, updated_at=$22
+      condition_note=$13, battery=$14, activated_on=$15, warranty_until=$16, lock_off=$17, blacklist_checked=$18, cost=$19, price=$20, location=$21, updated_at=$22, missing=$23
      where id=$1`,
     [before.id, p.imei1, p.imei2 ?? null, p.brand, p.model, p.storage, p.ram ?? null, p.colour, p.status, p.contents, p.grade ?? null, p.condition ?? null,
-      p.conditionNote ?? null, p.battery ?? null, p.activatedOn ?? null, p.warrantyUntil ?? null, p.lockOff, p.blacklistChecked, p.cost, p.price, p.location, now()],
+      p.conditionNote ?? null, p.battery ?? null, p.activatedOn ?? null, p.warrantyUntil ?? null, p.lockOff, p.blacklistChecked, p.cost, p.price, p.location, now(), missing],
   );
   // history in words, never with the buying price (staff can read history)
   const changes: string[] = [];
@@ -237,6 +249,7 @@ export async function updatePhone(q: Q, u: User, input: PhoneInput & { id: strin
   if (!before.lockOff && p.lockOff) changes.push("lock removed ✓");
   if (!before.blacklistChecked && p.blacklistChecked) changes.push("blacklist checked ✓");
   if (before.imei1 !== p.imei1 || before.imei2 !== p.imei2) changes.push("IMEI corrected");
+  if (before.missing.length && !missing.length) changes.push("all details filled in ✓");
   if (!changes.length) changes.push("details edited");
   const text = changes.join(", ");
   await phoneEvent(q, u, before.id, before.price !== p.price ? "price" : "edited", text[0].toUpperCase() + text.slice(1));
@@ -418,37 +431,53 @@ export async function assertSampleMode(q: Q) {
 /* Import (the shop's existing Excel sheet)                            */
 /* ------------------------------------------------------------------ */
 
+/** `date` is the day it was bought (YYYY-MM-DD), when the sheet has one. */
 export type ImportRow = PhoneInput & { supplierName?: string; date?: string };
 
-export async function importStock(q: Q, u: User, input: { rows: ImportRow[]; alreadyPaid: boolean }): Promise<Patch & { imported: number; codes: string[] }> {
+/**
+ * Brings in the shop's own stock sheet. One purchase per supplier per date in the sheet.
+ * Rows with details missing come in too, marked "needs details" and unsellable until they're filled in.
+ */
+export async function importStock(
+  q: Q,
+  u: User,
+  input: { rows: ImportRow[]; alreadyPaid: boolean },
+): Promise<Patch & { imported: number; incomplete: number; codes: string[] }> {
   if (!input.rows?.length) throw new UserError("No rows to bring in");
   if (input.rows.length > 5000) throw new UserError("That's more than 5,000 rows. Split the sheet in two");
-  // one purchase per supplier named in the sheet
-  const groups = new Map<string, ImportRow[]>();
+  const groups = new Map<string, { name: string; date?: string; rows: ImportRow[] }>();
   for (const r of input.rows) {
-    const key = r.supplierName?.trim() || "Opening stock";
-    groups.set(key, [...(groups.get(key) ?? []), r]);
+    const name = r.supplierName?.trim() || "Opening stock";
+    const date = r.date && /^\d{4}-\d{2}-\d{2}$/.test(r.date) && Date.parse(r.date) <= Date.now() + 86_400_000 ? r.date : undefined;
+    const key = `${name.toLowerCase()}|${date ?? ""}`;
+    const g = groups.get(key) ?? { name, date, rows: [] };
+    g.rows.push(r);
+    groups.set(key, g);
   }
   const existing = await q.query<{ id: string; name: string }>("select id, name from suppliers");
   const patch: Patch = { phones: [], purchases: [], suppliers: [], supplierPayments: [], activity: [] };
   const codes: string[] = [];
-  for (const [name, rows] of groups) {
+  for (const { name, date, rows } of groups.values()) {
+    // a supplier created earlier in this same import is reused too
     const found = existing.find((s) => s.name.toLowerCase() === name.toLowerCase());
-    const total = rows.reduce((s, r) => s + Math.round(Number(r.cost) || 0), 0);
+    const total = rows.reduce((s, r) => s + Math.max(0, Math.round(Number(r.cost) || 0)), 0);
     const res = await addPurchase(
       q,
       u,
       {
         supplier: found ? { id: found.id, name: "", kind: "dealer" } : { name, kind: "dealer" },
+        date: date ? `${date}T12:00:00` : undefined,
         note: "Imported from Excel",
         paidNow: input.alreadyPaid ? total : 0,
         paidMode: "cash",
         phones: rows,
       },
-      { quietPhones: false },
+      { allowIncomplete: true },
     );
+    if (!found) existing.push({ id: res.suppliers![0].id, name });
     codes.push(res.purchaseCode);
     for (const k of ["phones", "purchases", "suppliers", "supplierPayments", "activity"] as const) (patch[k] as unknown[]).push(...((res[k] as unknown[]) ?? []));
   }
-  return { ...patch, imported: input.rows.length, codes };
+  const incomplete = (patch.phones ?? []).filter((p) => p.missing.length).length;
+  return { ...patch, imported: input.rows.length, incomplete, codes };
 }

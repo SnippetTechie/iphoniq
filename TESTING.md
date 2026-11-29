@@ -67,5 +67,13 @@ Tick each one. If something feels wrong or slow, note the screen and what you di
 `490154203237518`, `356938035643809`, `353456789012348`, `356789012345672`, `352099001761481`.
 Need more? Any 15 digits that pass the check work. The app tells you when one doesn't.
 
+### Excel import (the client's sheet)
+- [ ] **Import Excel → Download the sheet layout**: it opens with the client's columns and a "How to fill" tab.
+- [ ] Upload the client's sheet. Step 2 should show each column with the right meaning (Variant → Storage, BH → Battery health, Remarks → Box / accessories, Condition remarks → Condition remark, Sl.no → Don't use). Change one dropdown and see the preview update.
+- [ ] Step 3 splits rows into **Ready**, **Need details** and **Can't come in**. "Row N" matches the row number in Excel.
+- [ ] Bring them in. **Stock → Needs details** lists the incomplete phones with what's missing. Selling one says "Details missing".
+- [ ] Open one → Edit → fill in part of it → Save: it saves, still "can't sell". Fill in the rest → it's sellable, and history says "all details filled in ✓".
+- [ ] The Dashboard shows one line "N phones need details" with a Fill in button.
+
 ### When testing is done
 Log in as owner → **Import Excel** → type START → this clears all test and sample data. Staff and PINs stay.

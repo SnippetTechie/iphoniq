@@ -152,6 +152,9 @@ create table if not exists activity (
   by_name text
 );
 
+-- added after go-live: details still missing on a phone (from an Excel import). Empty = complete.
+alter table phones add column if not exists missing text[] not null default '{}';
+
 create index if not exists phones_stage_idx on phones(stage);
 create index if not exists phone_events_phone_idx on phone_events(phone_id);
 create index if not exists sale_items_phone_idx on sale_items(phone_id);

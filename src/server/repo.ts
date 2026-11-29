@@ -71,6 +71,7 @@ function toPhone(r: Row, history: HistoryEvent[]): Phone {
     location: r.location as Phone["location"],
     saleId: str(r.sale_id),
     soldPrice: num(r.sold_price),
+    missing: Array.isArray(r.missing) ? (r.missing as string[]) : [],
     addedAt: iso(r.added_at)!,
     updatedAt: iso(r.updated_at)!,
     history,

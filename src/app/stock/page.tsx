@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { BatteryMedium, Download, Lock, Search, ShieldAlert, X } from "lucide-react";
 import { useStore } from "@/lib/data/store";
 import { useUI } from "@/lib/ui-store";
@@ -20,7 +21,7 @@ import { GradeBadge, Imei, StatusDot, StatusPill } from "@/components/pills";
 import { cleanImei } from "@/lib/imei";
 import { cn } from "@/lib/utils";
 
-type Tab = "in_stock" | "sold" | "all" | "attention";
+type Tab = "in_stock" | "sold" | "all" | "attention" | "details";
 
 export default function StockPage() {
   const user = useStore((s) => s.user)!;
@@ -29,23 +30,25 @@ export default function StockPage() {
   const showCost = can(user.role, "viewMoney");
 
   const [q, setQ] = useState("");
-  const [tab, setTab] = useState<Tab>("in_stock");
+  const params = useSearchParams();
+  const [tab, setTab] = useState<Tab>(() => (["in_stock", "sold", "all", "attention", "details"].includes(params.get("tab") ?? "") ? (params.get("tab") as Tab) : "in_stock"));
   const [status, setStatus] = useState<PhoneStatus | "all">("all");
   const [loc, setLoc] = useState<Location | "all">("all");
   const [brand, setBrand] = useState("all");
 
   const inStock = useMemo(() => phones.filter((p) => p.stage === "in_stock"), [phones]);
   const attention = useMemo(() => inStock.filter((p) => sellProblems(p).length || daysInStock(p) >= 30), [inStock]);
+  const incomplete = useMemo(() => inStock.filter((p) => p.missing.length), [inStock]);
   const brands = useMemo(() => [...new Set(phones.map((p) => p.brand))].sort(), [phones]);
 
   const list = useMemo(() => {
-    const base = (tab === "in_stock" ? inStock : tab === "sold" ? phones.filter((p) => p.stage === "sold") : tab === "attention" ? attention : phones)
+    const base = (tab === "in_stock" ? inStock : tab === "sold" ? phones.filter((p) => p.stage === "sold") : tab === "attention" ? attention : tab === "details" ? incomplete : phones)
       .filter((p) => status === "all" || p.status === status)
       .filter((p) => loc === "all" || p.location === loc)
       .filter((p) => brand === "all" || p.brand === brand);
     const found = searchPhones(base, q);
     return q.trim() ? found : [...found].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-  }, [phones, inStock, attention, tab, status, loc, brand, q]);
+  }, [phones, inStock, attention, incomplete, tab, status, loc, brand, q]);
 
   function exportList() {
     downloadSheet(
@@ -85,9 +88,18 @@ export default function StockPage() {
           <div className="min-w-0">
             <div className="truncate font-semibold">{p.model}</div>
             <div className="truncate text-[12.5px] text-ink-3">
-              {p.storage >= 1024 ? `${p.storage / 1024} TB` : `${p.storage} GB`} · {p.colour}
+              {p.storage >= 1024 ? `${p.storage / 1024} TB` : p.storage ? `${p.storage} GB` : "? GB"} · {p.colour || "?"}
               {p.ram ? ` · ${p.ram} GB RAM` : ""}
             </div>
+            {p.missing.length > 0 && (
+              <div className="mt-1 inline-flex max-w-[240px] flex-wrap gap-1">
+                {p.missing.map((m) => (
+                  <span key={m} className="rounded bg-st-booked-bg px-1.5 py-0.5 text-[11px] font-semibold text-st-booked">
+                    {m}
+                  </span>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       ),
@@ -113,7 +125,9 @@ export default function StockPage() {
           <div className="flex items-center gap-2">
             {p.grade && <GradeBadge grade={p.grade} />}
             <div className="min-w-0 leading-tight">
-              <div className="text-[13px] font-semibold">{p.condition ? CONDITIONS[p.condition] : "Unused"}</div>
+              <div className={cn("text-[13px] font-semibold", !p.condition && p.status === "pre_owned" && "text-st-booked")}>
+                {p.condition ? CONDITIONS[p.condition] : p.status === "activated" ? "Unused" : "Not set"}
+              </div>
               <div className="flex items-center gap-1.5 text-[12px] text-ink-3">
                 {p.battery && (
                   <span className={cn("inline-flex items-center gap-0.5 font-semibold", p.battery < 80 ? "text-st-scrap" : "text-ink-2")}>
@@ -162,7 +176,7 @@ export default function StockPage() {
             header: "Bought",
             align: "right",
             sort: (p: Phone) => p.cost,
-            cell: (p: Phone) => <span className="text-ink-2">{rupees(p.cost)}</span>,
+            cell: (p: Phone) => (p.cost ? <span className="text-ink-2">{rupees(p.cost)}</span> : <span className="text-st-booked">Not set</span>),
           } satisfies Column<Phone>,
         ]
       : []),
@@ -173,8 +187,8 @@ export default function StockPage() {
       sort: (p) => (p.stage === "sold" ? p.soldPrice ?? p.price : p.price),
       cell: (p) => (
         <div className="leading-tight">
-          <div className="font-semibold">{rupees(p.stage === "sold" ? p.soldPrice ?? p.price : p.price)}</div>
-          {showCost && <div className="text-[12px] text-st-ready">+{rupees((p.stage === "sold" ? p.soldPrice ?? p.price : p.price) - p.cost)}</div>}
+          <div className="font-semibold">{(p.stage === "sold" ? p.soldPrice ?? p.price : p.price) ? rupees(p.stage === "sold" ? p.soldPrice ?? p.price : p.price) : <span className="text-st-booked">Not set</span>}</div>
+          {showCost && p.price > 0 && p.cost > 0 && <div className="text-[12px] text-st-ready">+{rupees((p.stage === "sold" ? p.soldPrice ?? p.price : p.price) - p.cost)}</div>}
         </div>
       ),
     },
@@ -229,6 +243,7 @@ export default function StockPage() {
         tabs={[
           { value: "in_stock", label: "In stock", count: inStock.length },
           { value: "attention", label: "Needs attention", count: attention.length },
+          ...(incomplete.length || tab === "details" ? [{ value: "details" as Tab, label: "Needs details", count: incomplete.length }] : []),
           { value: "sold", label: "Sold", count: phones.length - inStock.length },
           { value: "all", label: "All", count: phones.length },
         ]}

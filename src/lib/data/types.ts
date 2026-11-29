@@ -72,6 +72,8 @@ export type Phone = {
   location: Location;
   saleId?: string;
   soldPrice?: number;
+  /** Details still to fill in (short words, e.g. "battery", "grade"). Empty = complete. Set by the server. */
+  missing: string[];
   addedAt: string;
   updatedAt: string;
   history: HistoryEvent[];
@@ -202,7 +204,7 @@ export type DataMode = "sample" | "live";
 
 /** "iPhone 15 · 128 GB · Blue" */
 export const phoneTitle = (p: Pick<Phone, "brand" | "model" | "storage" | "colour">) =>
-  `${p.brand === "Apple" ? "" : p.brand + " "}${p.model} · ${p.storage >= 1024 ? p.storage / 1024 + " TB" : p.storage + " GB"} · ${p.colour}`;
+  `${p.brand === "Apple" || !p.brand ? "" : p.brand + " "}${p.model} · ${p.storage >= 1024 ? p.storage / 1024 + " TB" : p.storage ? p.storage + " GB" : "? GB"} · ${p.colour || "?"}`;
 
 export const BRANDS = ["Apple", "Samsung", "Google", "OnePlus", "Nothing", "Xiaomi", "Vivo", "Oppo", "Other"];
 export const STORAGES = [64, 128, 256, 512, 1024];

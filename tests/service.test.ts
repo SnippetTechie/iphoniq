@@ -269,6 +269,48 @@ describe("import & going live", () => {
     expect(await count("select count(*)::int n from suppliers")).toBe(3); // Mobile Hub, SP Road, Opening stock
     expect(await count("select count(*)::int n from purchases p where (select coalesce(sum(amount),0) from supplier_payments s where s.purchase_id=p.id) <> p.total_cost")).toBe(1); // only the first, manual purchase
   });
+  it("incomplete rows come in, can't be sold, and become sellable once filled in", async () => {
+    const half = { ...used(), battery: undefined, grade: undefined, condition: undefined, price: 0 };
+    const res = await db.tx((q) => svc.importStock(q, OWNER, { alreadyPaid: true, rows: [half, sealed()] }));
+    expect(res.imported).toBe(2);
+    expect(res.incomplete).toBe(1);
+    const p = res.phones!.find((x) => x.imei1 === half.imei1)!;
+    expect(p.missing).toEqual(expect.arrayContaining(["selling price", "grade", "condition", "battery"]));
+    await expect(sell(OWNER, { lines: [{ phoneId: p.id, price: 45000 }] })).rejects.toThrow(/Details missing/);
+    // fill in a bit: still blocked
+    const step1 = await db.tx((q) => svc.updatePhone(q, OWNER, { ...half, id: p.id, battery: 88, price: 45000 }));
+    expect(step1.phones![0].missing).toEqual(expect.arrayContaining(["grade", "condition"]));
+    await expect(sell(OWNER, { lines: [{ phoneId: p.id, price: 45000 }] })).rejects.toThrow(/grade/);
+    // fill in the rest: sellable, and the history says so
+    const step2 = await db.tx((q) => svc.updatePhone(q, OWNER, { ...half, id: p.id, battery: 88, price: 45000, grade: "A", condition: "mint" }));
+    expect(step2.phones![0].missing).toEqual([]);
+    expect(step2.phones![0].history.at(-1)!.text).toMatch(/all details filled in/);
+    await expect(sell(OWNER, { lines: [{ phoneId: p.id, price: 45000 }] })).resolves.toBeTruthy();
+  });
+
+  it("import still refuses a bad IMEI, and adding by hand still needs a complete phone", async () => {
+    await expect(db.tx((q) => svc.importStock(q, OWNER, { alreadyPaid: false, rows: [{ ...sealed(), imei1: "123" }] }))).rejects.toThrow(/15 digits/);
+    await expect(buy([{ ...sealed(), price: 0 }])).rejects.toThrow(/Selling price is missing/);
+  });
+
+  it("import makes one purchase per supplier per date, dated from the sheet", async () => {
+    const res = await db.tx((q) =>
+      svc.importStock(q, OWNER, {
+        alreadyPaid: false,
+        rows: [
+          { ...sealed(), supplierName: "SP Road", date: "2026-11-20" },
+          { ...sealed(), supplierName: "SP Road", date: "2026-11-20" },
+          { ...sealed(), supplierName: "SP Road", date: "2026-11-25" },
+          { ...sealed(), supplierName: "Hub" },
+        ],
+      }),
+    );
+    expect(res.codes).toHaveLength(3);
+    const purchases = res.purchases!.map((p) => [p.count, p.date.slice(0, 10)]);
+    expect(purchases).toEqual(expect.arrayContaining([[2, "2026-11-20"], [1, "2026-11-25"]]));
+    expect(await count("select count(*)::int n from suppliers")).toBe(2);
+  });
+
   it("clearing sample data needs START and keeps staff", async () => {
     await buy();
     await expect(db.tx((q) => svc.startLive(q, OWNER, { confirm: "start please" }))).rejects.toThrow(/START/);

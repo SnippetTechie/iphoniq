@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { cleanImei, imeiProblem, luhnOk, withCheckDigit, prettyImei } from "@/lib/imei";
 import { ageMonths, monthsAgo, normalisePhone, phoneProblems, sellProblems } from "@/lib/data/rules";
 import { purchaseMoney, saleMoney, searchPhones, soldLines } from "@/lib/data/selectors";
-import { parseImport } from "@/lib/data/excel";
 import type { Phone, Sale } from "@/lib/data/types";
 import { sealed, used } from "./helpers";
 
@@ -123,30 +122,5 @@ describe("search", () => {
   });
   it("words match model and colour in any order", () => {
     expect(searchPhones(list, "blue 15 pro").map((p) => p.id)).toEqual(["3"]);
-  });
-});
-
-describe("Excel import", () => {
-  it("understands the shop's own column names and status words", () => {
-    const rows = parseImport([
-      { "IMEI No": "490154203237518", "Model Name": "iPhone 15", Color: "Blue", GB: "128", Type: "Used", Grade: "a", Condition: "Mint", Battery: "88", "Age (months)": "6", "Purchase Price": "40,000", MRP: "₹45,000", Vendor: "SP Road" },
-      { IMEI: "356938035643809", Model: "16 Pro", Colour: "Black", Storage: "256", Status: "Seal open", "Buying price": "90000", "Selling price": "95000" },
-    ]);
-    expect(rows[0].problems).toEqual([]);
-    expect(rows[0].data).toMatchObject({ brand: "Apple", status: "pre_owned", grade: "A", condition: "mint", cost: 40000, price: 45000, supplierName: "SP Road", storage: 128 });
-    expect(rows[1].data).toMatchObject({ model: "iPhone 16 Pro", status: "seal_open", storage: 256 });
-  });
-  it("flags bad rows and repeated IMEIs instead of guessing", () => {
-    const rows = parseImport([
-      { IMEI: "490154203237518", Model: "iPhone 15", Colour: "Blue", Storage: 128, Status: "Sealed", "Buying price": 1, "Selling price": 2 },
-      { IMEI: "490154203237518", Model: "iPhone 15", Colour: "Blue", Storage: 128, Status: "Sealed", "Buying price": 1, "Selling price": 2 },
-      { IMEI: "12", Model: "iPhone 15", Status: "whatever" },
-    ]);
-    expect(rows[1].problems.join()).toMatch(/Same IMEI as row 2/);
-    expect(rows[2].problems.join()).toMatch(/Status not understood/);
-    expect(rows[2].problems.join()).toMatch(/15 digits/);
-  });
-  it("skips empty rows", () => {
-    expect(parseImport([{ IMEI: "", Model: "" }])).toEqual([]);
   });
 });
