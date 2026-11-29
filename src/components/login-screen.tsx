@@ -30,10 +30,10 @@ export function LoginScreen() {
   // the digits typed so far, readable inside key handlers without waiting for a render
   const pinRef = useRef("");
   // the demo PINs are only shown on a laptop running the app, never on the public site
-  const [local, setLocal] = useState(false);
+  // (this screen only ever renders in the browser, after the first load)
+  const [local] = useState(() => typeof window !== "undefined" && ["localhost", "127.0.0.1"].includes(window.location.hostname));
 
   useEffect(() => {
-    setLocal(["localhost", "127.0.0.1"].includes(window.location.hostname));
     fetch("/api/staff", { cache: "no-store" })
       .then((r) => r.json())
       .then(setStaff)
