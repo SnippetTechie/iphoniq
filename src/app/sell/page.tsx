@@ -91,7 +91,7 @@ export default function SellPage() {
     const st = useStore.getState();
     const sale = st.sales.find((s) => s.id === res.saleId)!;
     const b = st.buyers.find((x) => x.id === sale.buyerId);
-    toast.success(`Bill ${res.code} made`, {
+    toast.success(`Sold. Bill ${res.code} is ready`, {
       action: b ? { label: "WhatsApp", onClick: () => shareOnWhatsApp(sale, b, settings?.shopName ?? "our shop") } : undefined,
     });
     openBill(res.saleId);
@@ -106,7 +106,9 @@ export default function SellPage() {
       {/* left: find phones */}
       <section className="min-w-0">
         <h1 className="font-display text-[26px] font-bold sm:text-[30px]">Sell</h1>
-        <p className="mt-1 text-[15px] text-ink-2">Type the last 4–5 IMEI digits or scan, then tap a phone to add it to the bill.</p>
+        <p className="mt-1 text-[15px] text-ink-2">
+          <b>1.</b> Scan or type the last 4–5 IMEI digits <span className="text-ink-3">·</span> <b>2.</b> Pick the buyer <span className="text-ink-3">·</span> <b>3.</b> Complete the sale. The bill is made for you, ready for WhatsApp.
+        </p>
 
         <div className="mt-5 flex gap-2">
           <div className="relative flex-1">
@@ -215,7 +217,7 @@ export default function SellPage() {
         <div className="card overflow-hidden">
           <div className="flex items-center justify-between border-b border-line-soft px-5 py-4">
             <h2 className="flex items-center gap-2 font-display text-[18px] font-bold">
-              <ReceiptText className="size-5 text-brand" /> Current bill
+              <ReceiptText className="size-5 text-brand" /> This sale
             </h2>
             {lines.length > 0 && (
               <button onClick={() => setLines([])} className="text-[13px] font-semibold text-ink-3 hover:text-st-scrap">
@@ -232,7 +234,7 @@ export default function SellPage() {
           <div className="px-5 py-4">
             <p className="eyebrow mb-2">Phones {lines.length > 0 && `· ${lines.length}`}</p>
             {!lines.length ? (
-              <div className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-[13.5px] text-ink-3">Tap “Add” on a phone. A dealer can take many phones on one bill.</div>
+              <div className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-[13.5px] text-ink-3">Scan a phone or tap “Add”. One phone for a customer, or many for a dealer.</div>
             ) : (
               <ul className="max-h-[300px] space-y-2 overflow-y-auto">
                 {lines.map((l, i) => {
@@ -304,9 +306,9 @@ export default function SellPage() {
               <span className="font-display text-[30px] font-bold leading-none">{rupees(total)}</span>
             </div>
             <Button size="lg" className="h-14 w-full rounded-2xl text-[16px]" disabled={busy || !!blockedReason} onClick={submit}>
-              {busy ? "Saving…" : blockedReason ?? `Make bill · ${rupees(total)}`}
+              {busy ? "Saving…" : blockedReason ?? `Complete sale · ${rupees(total)}`}
             </Button>
-            {buyer && "existing" in buyer && <p className="text-center text-[12.5px] text-ink-3">Bill for {buyerLabel(buyer.existing)}</p>}
+            <p className="text-center text-[12.5px] text-ink-3">{buyer && "existing" in buyer ? `Sells to ${buyerLabel(buyer.existing)} and makes their bill.` : "Completing the sale makes the bill automatically."}</p>
           </div>
         </div>
       </aside>

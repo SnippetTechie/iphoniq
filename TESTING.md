@@ -57,7 +57,10 @@ Tick each one. If something feels wrong or slow, note the screen and what you di
 
 ### On a phone (not a laptop)
 - [ ] Log in, bottom menu works, the Sell search is easy to type in.
-- [ ] **Scan** button: allow camera, point at the IMEI barcode on a phone box. It should find the phone.
+- [ ] **Scan** button (use the https site, not a local http:// address): allow the camera, point at a phone box sticker.
+  - Point at the **serial** or **UPC/EAN** barcode first: it should stay open and say which barcode that was.
+  - Point at the barcode labelled **IMEI**: it should close and add the phone (Sell) or fill the IMEI (Add stock).
+  - In a dim spot, try the **Light** button (Android). Try **Or type the IMEI** with one digit wrong: it should say "typo".
 - [ ] Open a bill and share it on WhatsApp.
 
 ### Two people at once

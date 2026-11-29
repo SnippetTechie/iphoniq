@@ -25,6 +25,17 @@ export function imeiProblem(raw: unknown): string | null {
   return null;
 }
 
+/**
+ * The valid IMEIs inside a scanned barcode's text. A box sticker also carries the product code (EAN/UPC),
+ * the serial number and the model code; none of those is 15 digits with a correct check digit, so they're ignored.
+ * Handles plain "356938035643809", "IMEI:356938035643809" and QR codes listing both IMEIs.
+ */
+export function findImeis(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(/(?<!\d)\d{15}(?!\d)/g)) if (luhnOk(m[0]) && !out.includes(m[0])) out.push(m[0]);
+  return out;
+}
+
 /** Make a valid IMEI from the first 14 digits (used for sample data). */
 export function withCheckDigit(first14: string) {
   for (let d = 0; d <= 9; d++) if (luhnOk(first14 + d)) return first14 + d;
