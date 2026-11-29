@@ -116,6 +116,42 @@ describe("messy sheets", () => {
   });
 });
 
+describe("a very simple shop sheet", () => {
+  const headers = ["Sr No", "Mobile", "IMEI No", "Color", "GB", "Rate", "Condition"];
+  const rows: Cell[][] = [
+    ["1", "iPhone 15", "356938035643809", "Blue", "128", "52000", "Used"],
+    ["2", "iPhone 16 Pro", "352099001761481", "Black", "256", "98000", "New"],
+  ];
+
+  it("a 'Condition' column holding New / Used is read as the status", () => {
+    const m = guessMapping(headers, rows);
+    expect(m[6]).toBe("status");
+    expect(m[5]).toBe("price");
+    const parsed = parseRows(rows, m, 2, { defaultStatus: "pre_owned" });
+    expect(parsed.map((r) => [r.data!.status, r.hard])).toEqual([
+      ["pre_owned", []],
+      ["sealed", []],
+    ]);
+    // the sealed one only lacks the buying price; the used one also needs grade, condition, age, battery
+    expect(parsed[1].missing).toEqual(["buying price"]);
+    expect(parsed[0].missing).toEqual(expect.arrayContaining(["buying price", "grade", "battery"]));
+  });
+
+  it("no status column at all: everything comes in with the status you pick", () => {
+    const h = headers.slice(0, 6);
+    const r = rows.map((x) => x.slice(0, 6));
+    expect(parseRows(r, guessMapping(h, r), 2).every((p) => p.hard.join().includes("Status is empty"))).toBe(true);
+    const parsed = parseRows(r, guessMapping(h, r), 2, { defaultStatus: "pre_owned" });
+    expect(parsed.every((p) => p.hard.length === 0 && p.data!.status === "pre_owned")).toBe(true);
+  });
+
+  it("a real condition column (scratches, mint) stays the condition", () => {
+    const m = guessMapping(["IMEI", "Model", "Status", "Condition"], [["1", "x", "used", "Light scratches"], ["2", "y", "used", "Mint"]]);
+    expect(m[2]).toBe("status");
+    expect(m[3]).toBe("condition");
+  });
+});
+
 describe("reading loose values", () => {
   it.each([
     ["10 months", 10],

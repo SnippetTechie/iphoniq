@@ -104,6 +104,19 @@ export function guessMapping(headers: Cell[], sample: Cell[][]): Field[] {
     const boxy = vals.filter((v) => BOX_WORDS.test(v)).length;
     take(i, vals.length && boxy / vals.length >= 0.5 && !used.has("contents") ? "contents" : "note");
   });
+  // 2b) "Condition: New / Used" is really the status. Read the values, not just the header name.
+  if (!used.has("status")) {
+    const looksLikeStatus = (i: number) => {
+      const vals = sample.map((r) => text(r[i])).filter(Boolean);
+      return vals.length > 0 && vals.filter((v) => parseStatus(v)).length / vals.length >= 0.6;
+    };
+    const i = names.findIndex((n, j) => n && (out[j] === "condition" || out[j] === "ignore") && !IGNORE.includes(n) && /condition|type|category|stock|new|used|seal/.test(n) && looksLikeStatus(j));
+    if (i >= 0) {
+      if (out[i] === "condition") used.delete("condition");
+      out[i] = "ignore";
+      take(i, "status");
+    }
+  }
   // 3) looser matches for anything still unknown
   names.forEach((n, i) => {
     if (out[i] !== "ignore" || !n || IGNORE.includes(n)) return;
@@ -269,8 +282,11 @@ export type ParsedRow = {
   notes: string[];
 };
 
-/** Turn the sheet's rows into phones, using the column mapping. */
-export function parseRows(rows: Cell[][], mapping: Field[], firstRow: number): ParsedRow[] {
+/**
+ * Turn the sheet's rows into phones, using the column mapping.
+ * `defaultStatus` is used when a row has no status (or the sheet has no status column at all).
+ */
+export function parseRows(rows: Cell[][], mapping: Field[], firstRow: number, opts: { defaultStatus?: PhoneStatus } = {}): ParsedRow[] {
   const col = (r: Cell[], f: Field) => {
     const i = mapping.indexOf(f);
     return i < 0 ? undefined : r[i];
@@ -288,7 +304,11 @@ export function parseRows(rows: Cell[][], mapping: Field[], firstRow: number): P
     const fromModel = st.storage ? st : parseStorage(/(\d+\s*(gb|tb))/i.exec(model0)?.[1] ?? "");
     const ramCell = col(r, "ram");
     const rawStatus = col(r, "status");
-    const status = parseStatus(rawStatus);
+    let status = parseStatus(rawStatus);
+    if (!status && !text(rawStatus) && opts.defaultStatus) {
+      status = opts.defaultStatus;
+      if (mapping.includes("status")) notes.push(`Status: empty, set to ${STATUS[status].short}`);
+    }
     const contentsRaw = col(r, "contents");
     let contents = parseContents(contentsRaw);
     if (!contents) {

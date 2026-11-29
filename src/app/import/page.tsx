@@ -7,7 +7,7 @@ import { AlertTriangle, CheckCircle2, FileSpreadsheet, Info, Upload, XCircle } f
 import { useStore } from "@/lib/data/store";
 import { downloadTemplate, readSheetRows } from "@/lib/data/excel";
 import { FIELDS, findHeaderRow, guessMapping, parseRows, type Cell, type Field } from "@/lib/data/import-parse";
-import { phoneTitle, STATUS } from "@/lib/data/types";
+import { phoneTitle, STATUS, STATUS_ORDER, type PhoneStatus } from "@/lib/data/types";
 import { rupees } from "@/lib/format";
 import { sum } from "@/lib/data/selectors";
 import { PageHeader, Panel } from "@/components/page-header";
@@ -28,6 +28,7 @@ export default function ImportPage() {
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [headerRow, setHeaderRow] = useState(0);
   const [mapping, setMapping] = useState<Field[]>([]);
+  const [defaultStatus, setDefaultStatus] = useState<PhoneStatus>("pre_owned");
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -111,17 +112,52 @@ export default function ImportPage() {
         </div>
       </Panel>
 
-      {sheet && <Columns sheet={sheet} headerRow={headerRow} onHeaderRow={changeHeaderRow} mapping={mapping} onMapping={setMapping} />}
-      {sheet && <Preview key={`${sheet.fileName}-${headerRow}-${mapping.join()}`} sheet={sheet} headerRow={headerRow} mapping={mapping} onDone={() => setSheet(null)} />}
+      {sheet && (
+        <Columns
+          sheet={sheet}
+          headerRow={headerRow}
+          onHeaderRow={changeHeaderRow}
+          mapping={mapping}
+          onMapping={setMapping}
+          defaultStatus={defaultStatus}
+          onDefaultStatus={setDefaultStatus}
+        />
+      )}
+      {sheet && (
+        <Preview
+          key={`${sheet.fileName}-${headerRow}-${mapping.join()}-${defaultStatus}`}
+          sheet={sheet}
+          headerRow={headerRow}
+          mapping={mapping}
+          defaultStatus={defaultStatus}
+          onDone={() => setSheet(null)}
+        />
+      )}
     </div>
   );
 }
 
-function Columns({ sheet, headerRow, onHeaderRow, mapping, onMapping }: { sheet: Sheet; headerRow: number; onHeaderRow: (h: number) => void; mapping: Field[]; onMapping: (m: Field[]) => void }) {
+function Columns({
+  sheet,
+  headerRow,
+  onHeaderRow,
+  mapping,
+  onMapping,
+  defaultStatus,
+  onDefaultStatus,
+}: {
+  sheet: Sheet;
+  headerRow: number;
+  onHeaderRow: (h: number) => void;
+  mapping: Field[];
+  onMapping: (m: Field[]) => void;
+  defaultStatus: PhoneStatus;
+  onDefaultStatus: (s: PhoneStatus) => void;
+}) {
   const headers = sheet.rows[headerRow] ?? [];
   const samples = sheet.rows.slice(headerRow + 1, headerRow + 4);
   const used = new Set<Field>(mapping.filter((f) => f !== "ignore"));
-  const needed: Field[] = ["imei1", "model", "status"];
+  const needed: Field[] = ["imei1", "model"];
   const lacking = needed.filter((f) => !used.has(f));
   return (
     <Panel
@@ -145,6 +181,17 @@ function Columns({ sheet, headerRow, onHeaderRow, mapping, onMapping }: { sheet:
           Please pick the column for: <b>{lacking.map((f) => FIELDS[f]).join(", ")}</b>. These are needed for every phone.
         </p>
       )}
+      <div className={cn("mt-3 flex flex-wrap items-center gap-2 rounded-xl px-4 py-2.5 text-[14px]", used.has("status") ? "bg-mist text-ink-2" : "bg-st-booked-bg text-st-booked")}>
+        <span>{used.has("status") ? "Rows with an empty status are treated as" : <><b>No status column found.</b> Treat all these phones as</>}</span>
+        <Select value={defaultStatus} onChange={(e) => onDefaultStatus(e.target.value as PhoneStatus)} className="w-52" aria-label="Status when missing">
+          {STATUS_ORDER.map((s) => (
+            <option key={s} value={s}>
+              {STATUS[s].label}
+            </option>
+          ))}
+        </Select>
+        <span className="text-[12.5px] opacity-80">Pre-owned is the safe choice: grade and battery get asked for before selling.</span>
+      </div>
       <div className="mt-4 overflow-x-auto">
         <table className="w-full min-w-[560px] text-[14px]">
           <thead>
@@ -186,7 +233,7 @@ function Columns({ sheet, headerRow, onHeaderRow, mapping, onMapping }: { sheet:
   );
 }
 
-function Preview({ sheet, headerRow, mapping, onDone }: { sheet: Sheet; headerRow: number; mapping: Field[]; onDone: () => void }) {
+function Preview({ sheet, headerRow, mapping, defaultStatus, onDone }: { sheet: Sheet; headerRow: number; mapping: Field[]; defaultStatus: PhoneStatus; onDone: () => void }) {
   const phones = useStore((s) => s.phones);
   const importStock = useStore((s) => s.importStock);
   const [view, setView] = useState<View>("ready");
@@ -196,10 +243,10 @@ function Preview({ sheet, headerRow, mapping, onDone }: { sheet: Sheet; headerRo
 
   const parsed = useMemo(() => {
     const known = new Set(phones.flatMap((p) => [p.imei1, p.imei2].filter(Boolean) as string[]));
-    return parseRows(sheet.rows.slice(headerRow + 1), mapping, headerRow + 2).map((r) =>
+    return parseRows(sheet.rows.slice(headerRow + 1), mapping, headerRow + 2, { defaultStatus }).map((r) =>
       r.data && known.has(r.data.imei1) ? { ...r, hard: [...r.hard, "Already in the system"] } : r,
     );
-  }, [sheet, headerRow, mapping, phones]);
+  }, [sheet, headerRow, mapping, phones, defaultStatus]);
 
   const bad = parsed.filter((r) => r.hard.length);
   const ok = parsed.filter((r) => !r.hard.length);
