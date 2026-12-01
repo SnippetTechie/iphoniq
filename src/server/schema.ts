@@ -188,6 +188,12 @@ alter table sales add column if not exists last_reminded_at timestamptz;
 
 -- lowest price staff may bargain down to
 alter table phones add column if not exists min_price integer;
+-- phones added to a bill after it was made (dealer orders that grow over the day)
+alter table sale_items add column if not exists added_at timestamptz;
+alter table sale_items add column if not exists added_by text;
+-- PIN guessing: lock a login for a while after repeated wrong PINs
+alter table staff add column if not exists failed_logins integer not null default 0;
+alter table staff add column if not exists locked_until timestamptz;
 
 create index if not exists phones_stage_idx on phones(stage);
 create index if not exists phone_events_phone_idx on phone_events(phone_id);

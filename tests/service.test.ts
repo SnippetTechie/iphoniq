@@ -425,3 +425,78 @@ describe("sample shop data is consistent", () => {
     expect(new Set(s.phones.map((p) => p.imei1)).size).toBe(s.phones.length);
   });
 });
+
+describe("adding phones to an existing bill", () => {
+  it("adds phones, raises the total, takes money, and marks them added", async () => {
+    const { phones } = await buy([sealed(), sealed(), sealed()]);
+    const s = await sell(OWNER, { lines: [{ phoneId: phones![0].id, price: 65000 }], paidNow: 65000, mode: "upi" });
+    const r = await db.tx((q) =>
+      svc.addToSale(q, STAFF, {
+        saleId: s.saleId,
+        lines: [
+          { phoneId: phones![1].id, price: 65000 },
+          { phoneId: phones![2].id, price: 65000 },
+        ],
+        payments: [{ accountId: "acc-bank", amount: 100000 }],
+      }),
+    );
+    expect(r.code).toBe(s.code);
+    const sale = r.sales![0];
+    expect(sale.total).toBe(195000);
+    expect(sale.lines).toHaveLength(3);
+    expect(sale.lines.filter((l) => l.addedAt)).toHaveLength(2);
+    expect(r.phones!.every((p) => p.stage === "sold" && p.saleId === s.saleId)).toBe(true);
+    const snap = await loadSnapshot(db.q);
+    expect(saleMoney(snap.sales[0], snap.buyerPayments, snap.returns).due).toBe(30000);
+  });
+
+  it("same checks as a sale: no sold phone, staff floor, no overpaying", async () => {
+    const { phones } = await buy([sealed(), sealed(), sealed()]);
+    const s = await sell(OWNER, { lines: [{ phoneId: phones![0].id, price: 65000 }] });
+    const add = (u = OWNER, input: Partial<Parameters<typeof svc.addToSale>[2]> = {}) =>
+      db.tx((q) => svc.addToSale(q, u, { saleId: s.saleId, lines: [{ phoneId: phones![1].id, price: 65000 }], ...input }));
+    await expect(add(OWNER, { lines: [{ phoneId: phones![0].id, price: 65000 }] })).rejects.toThrow(/sold/i);
+    await expect(add(STAFF, { lines: [{ phoneId: phones![1].id, price: 60000 }] })).rejects.toThrow(/lowest price/);
+    await expect(add(OWNER, { payments: [{ accountId: "acc-cash", amount: 130001 }] })).rejects.toThrow(/more than what's due/);
+    await expect(db.tx((q) => svc.addToSale(q, OWNER, { saleId: "nope", lines: [{ phoneId: phones![1].id, price: 65000 }] }))).rejects.toThrow(/no longer exists/);
+    // nothing changed after the refusals
+    expect(await count("select total::int n from sales")).toBe(65000);
+  });
+
+  it("a phone returned from the bill can't be added back to it", async () => {
+    const { phones } = await buy([sealed()]);
+    const s = await sell(OWNER, { lines: [{ phoneId: phones![0].id, price: 65000 }] });
+    await db.tx((q) => svc.recordReturn(q, OWNER, { phoneId: phones![0].id, reason: "Changed mind", refund: 0 }));
+    await expect(db.tx((q) => svc.addToSale(q, OWNER, { saleId: s.saleId, lines: [{ phoneId: phones![0].id, price: 65000 }] }))).rejects.toThrow(/came back/);
+  });
+});
+
+describe("login PIN", () => {
+  it("5 wrong PINs lock the login for 15 minutes; a right PIN resets the count", async () => {
+    const t = Date.now();
+    expect((await svc.checkPin(db.q, OWNER.id, "1111", t)).ok).toBe(true);
+    const wrong = await svc.checkPin(db.q, OWNER.id, "0000", t);
+    expect(wrong).toMatchObject({ ok: false, error: expect.stringMatching(/4 tries left/) });
+    expect((await svc.checkPin(db.q, OWNER.id, "1111", t)).ok).toBe(true); // count back to zero
+    for (let i = 0; i < 4; i++) await svc.checkPin(db.q, OWNER.id, "0000", t);
+    expect(await svc.checkPin(db.q, OWNER.id, "0000", t)).toMatchObject({ ok: false, error: expect.stringMatching(/locked for 15 min/) });
+    // even the right PIN is refused while locked
+    expect(await svc.checkPin(db.q, OWNER.id, "1111", t + 60_000)).toMatchObject({ ok: false, error: expect.stringMatching(/Try again in 14 min/) });
+    // after 15 minutes it works again
+    expect((await svc.checkPin(db.q, OWNER.id, "1111", t + 16 * 60_000)).ok).toBe(true);
+  });
+
+  it("many guesses at once still lock after 5", async () => {
+    const t = Date.now();
+    const res = await Promise.all(Array.from({ length: 12 }, (_, i) => svc.checkPin(db.q, STAFF.id, String(1000 + i).padStart(4, "0"), t)));
+    expect(res.filter((r) => !r.ok && /tries? left/.test(r.error)).length).toBeLessThanOrEqual(4);
+    expect((await svc.checkPin(db.q, STAFF.id, "1111", t)).ok).toBe(false);
+  });
+
+  it("the owner setting a new PIN unlocks a locked login", async () => {
+    const t = Date.now();
+    for (let i = 0; i < 5; i++) await svc.checkPin(db.q, STAFF.id, "0000", t);
+    await db.tx((q) => svc.saveStaff(q, OWNER, { id: STAFF.id, name: STAFF.name, role: "staff", pin: "4321", active: true }));
+    expect((await svc.checkPin(db.q, STAFF.id, "4321", t)).ok).toBe(true);
+  });
+});

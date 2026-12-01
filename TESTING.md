@@ -91,6 +91,14 @@ Need more? Any 15 digits that pass the check work. The app tells you when one do
 - [ ] **Dashboard**: 12-month chart, "to remind" and "warranty ending" alerts, top salesmen.
 - [ ] **Stock → Export Excel**: choose columns. "Shop sheet layout" exports in the import layout, so it can be edited and imported again. "Price list for dealers" has no buying price.
 - [ ] On a phone, no page is wider than the screen (no zooming out), and the search box looks clean.
+- [ ] On an iPhone, tapping any text box does not zoom the page in.
+
+### Production round
+- [ ] **Add more phones to a bill**: open a dealer bill → **Add more phones** → Sell opens as "Add to IQ-00xx" with the buyer fixed → add 2 phones → the same bill now lists them with "Added <date>", the total and balance due go up, and the old WhatsApp link shows the new bill.
+- [ ] A phone that was returned from a bill can't be added back to that bill (make a new bill for it).
+- [ ] **Wrong PIN**: it says how many tries are left; after 5 wrong the login is locked for 15 minutes. The owner setting a new PIN on Staff unlocks it.
+- [ ] **Add to home screen** (phone browser menu): the iPhoniq icon appears and opens full screen.
+- [ ] A broken link like `/abc` shows "Page not found" with a way back.
 
 ### When testing is done
 Log in as owner → **Import Excel** → type START → this clears all test and sample data. Staff and PINs stay.

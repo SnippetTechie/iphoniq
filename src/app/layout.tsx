@@ -4,8 +4,11 @@ import { Suspense } from "react";
 import { AppShell } from "@/components/app-shell";
 
 export const metadata: Metadata = {
-  title: "iPhoniq: Stock",
+  title: "iPhoniq",
   description: "Phone stock, sales and bills for iPhoniq, tracked by IMEI.",
+  applicationName: "iPhoniq",
+  appleWebApp: { capable: true, title: "iPhoniq", statusBarStyle: "default" },
+  formatDetection: { telephone: false },
 };
 
 export const viewport: Viewport = {

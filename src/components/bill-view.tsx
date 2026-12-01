@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { toast } from "sonner";
-import { BellRing, Copy, IndianRupee, MessageCircle, Printer, Share2 } from "lucide-react";
+import { BellRing, Copy, FilePlus2, IndianRupee, MessageCircle, Printer, Share2 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useStore } from "@/lib/data/store";
 import { useUI } from "@/lib/ui-store";
 import { can } from "@/lib/roles";
@@ -67,6 +68,8 @@ function BillPanel({ sale }: { sale: Sale }) {
   const returns = useStore((s) => s.returns);
   const accounts = useStore((s) => s.accounts);
   const money = saleMoney(sale, payments, returns);
+  const router = useRouter();
+  const closeBill = useUI((s) => s.closeBill);
   return (
     <div className="p-4 pt-14 sm:p-6 sm:pt-14">
       <div className="no-print mb-4 flex flex-wrap gap-2">
@@ -88,6 +91,17 @@ function BillPanel({ sale }: { sale: Sale }) {
         <Button variant="outline" onClick={() => window.print()}>
           <Printer /> Print
         </Button>
+        {can(user.role, "sell") && (
+          <Button
+            variant="outline"
+            onClick={() => {
+              closeBill();
+              router.push(`/sell?addTo=${sale.id}`);
+            }}
+          >
+            <FilePlus2 /> Add more phones
+          </Button>
+        )}
       </div>
       <BillDoc sale={sale} buyer={buyer} settings={settings} payments={payments} returns={returns} accounts={accounts} className="border-0 p-0 shadow-none sm:p-0" />
       {money.due > 0 && can(user.role, "payments") && (

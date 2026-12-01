@@ -98,6 +98,15 @@ body {
   outline: 2px solid var(--color-brand);
   outline-offset: 2px;
 }
+/* iPhone Safari zooms the whole page in when a text box under 16px gets focus; on touch screens keep them at 16px */
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
 /* text boxes already show their own blue ring; a second outline looks like a glitch */
 input:focus-visible,
 textarea:focus-visible,

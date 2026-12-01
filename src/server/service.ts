@@ -2,7 +2,7 @@ import "server-only";
 import { randomBytes } from "node:crypto";
 import type { Q } from "./db";
 import { accountsList, one, phonesByIds, salesByIds, staffList, getSettings, type Patch } from "./repo";
-import { hashPin } from "./pin";
+import { hashPin, verifyPin } from "./pin";
 import { TABLES_IN_DELETE_ORDER } from "./schema";
 import { normalisePhone, phoneIssues, sellProblems, type PhoneInput } from "@/lib/data/rules";
 import {
@@ -376,7 +376,8 @@ async function billMoney(q: Q, saleId: string, total: number) {
   return { value, netPaid, due: value - netPaid };
 }
 
-export async function sell(q: Q, u: User, input: SellInput): Promise<Patch & { saleId: string; code: string }> {
+/** Lock the phones, check each can be sold at its price by this person. Rounds prices in place. */
+async function checkLines(q: Q, u: User, input: { lines: { phoneId: string; price: number }[]; allowBelowCost?: boolean }) {
   if (!input.lines?.length) throw new UserError("Add at least one phone to the bill");
   const ids = input.lines.map((l) => l.phoneId);
   if (new Set(ids).size !== ids.length) throw new UserError("The same phone is on the bill twice");
@@ -402,6 +403,11 @@ export async function sell(q: Q, u: User, input: SellInput): Promise<Patch & { s
     }
     l.price = price;
   }
+  return { ids, phones, override };
+}
+
+export async function sell(q: Q, u: User, input: SellInput): Promise<Patch & { saleId: string; code: string }> {
+  const { ids, phones, override } = await checkLines(q, u, input);
 
   const buyerId = input.buyer.id && !input.buyer.name ? input.buyer.id : await upsertBuyer(q, input.buyer);
   const buyer = (await one.buyer(q, buyerId))[0];
@@ -443,6 +449,49 @@ export async function sell(q: Q, u: User, input: SellInput): Promise<Patch & { s
   }
   const a = await log(q, u, "sale", `Sold ${phones.length} phone${phones.length === 1 ? "" : "s"} to ${buyerLabel(buyer)} for ${rupees(total)} (${code})${override ? " — below cost, allowed by owner" : ""}`);
   return { saleId: id, code, sales: await salesByIds(q, [id]), phones: await phonesByIds(q, ids), buyers: [buyer], buyerPayments: pays, activity: await activityPatch(q, [a]) };
+}
+
+/** A dealer takes more phones on the same bill later: add them, raise the bill total, optionally take money now. */
+export async function addToSale(
+  q: Q,
+  u: User,
+  input: { saleId: string; lines: { phoneId: string; price: number }[]; payments?: PaymentLine[]; allowBelowCost?: boolean },
+): Promise<Patch & { saleId: string; code: string }> {
+  await q.query("select id from sales where id=$1 for update", [input.saleId]);
+  const sale = (await salesByIds(q, [input.saleId]))[0];
+  if (!sale) throw new UserError("That bill no longer exists");
+  const { ids, phones, override } = await checkLines(q, u, input);
+  const before = await q.query<{ phone_id: string }>("select phone_id from sale_items where sale_id=$1 and phone_id = any($2)", [sale.id, ids]);
+  if (before.length) {
+    const p = phones.find((x) => x.id === before[0].phone_id)!;
+    throw new UserError(`${phoneTitle(p)} (…${p.imei1.slice(-5)}) was on this bill before and came back. Make a new bill for it.`);
+  }
+  const buyer = (await one.buyer(q, sale.buyerId))[0];
+  const added = input.lines.reduce((s, l) => s + l.price, 0);
+  const lines = await moneyLines(q, input.payments);
+  const paid = sumOf(lines);
+  const { due } = await billMoney(q, sale.id, sale.total);
+  if (paid > due + added) throw new UserError(`Paid now (${rupees(paid)}) is more than what's due (${rupees(due + added)})`);
+
+  const at = now();
+  await q.query("update sales set total = total + $2 where id=$1", [sale.id, added]);
+  if (override) await q.query("update sales set override_by = $2 where id=$1", [sale.id, u.name]);
+  for (const l of input.lines) {
+    const p = phones.find((x) => x.id === l.phoneId)!;
+    await q.query("insert into sale_items (sale_id, phone_id, price, imei, description, added_at, added_by) values ($1,$2,$3,$4,$5,$6,$7)", [
+      sale.id, p.id, l.price, p.imei1, phoneTitle(p), at, u.name,
+    ]);
+    await q.query("update phones set stage='sold', sale_id=$2, sold_price=$3, updated_at=$4 where id=$1", [p.id, sale.id, l.price, at]);
+    await phoneEvent(q, u, p.id, "sold", `Added to ${sale.code} for ${buyer ? buyerLabel(buyer) : "the buyer"} at ${rupees(l.price)}`, at);
+  }
+  const pays = [];
+  for (const l of lines) {
+    const bp = newId("bp");
+    await q.query("insert into buyer_payments (id, sale_id, amount, mode, account_id, at, by_name) values ($1,$2,$3,$4,$5,$6,$7)", [bp, sale.id, l.amount, l.mode, l.accountId, at, u.name]);
+    pays.push(...(await one.buyerPayment(q, bp)));
+  }
+  const a = await log(q, u, "sale", `Added ${phones.length} phone${phones.length === 1 ? "" : "s"} (${rupees(added)}) to ${sale.code}${buyer ? ` for ${buyerLabel(buyer)}` : ""}${override ? " — below cost, allowed by owner" : ""}`);
+  return { saleId: sale.id, code: sale.code, sales: await salesByIds(q, [sale.id]), phones: await phonesByIds(q, ids), buyerPayments: pays, activity: await activityPatch(q, [a]) };
 }
 
 /** Money coming in on a bill, in one or more parts (cash + UPI + bank…). */
@@ -544,6 +593,44 @@ export async function remindSale(q: Q, u: User, input: { saleId: string }): Prom
 /* Owner                                                               */
 /* ------------------------------------------------------------------ */
 
+export const MAX_PIN_TRIES = 5;
+export const PIN_LOCK_MINUTES = 15;
+
+/**
+ * Check a login PIN. 5 wrong in a row locks that login for 15 minutes (a new PIN from the owner unlocks it).
+ * Every try is counted in one statement before the PIN is looked at, so many guesses sent at once can't share a count.
+ */
+export async function checkPin(q: Q, staffId: string, pin: string, at = Date.now()): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+  const nowIso = new Date(at).toISOString();
+  const locked = (until: Date | string) =>
+    ({ ok: false as const, error: `Too many wrong PINs. Try again in ${Math.max(1, Math.ceil((new Date(until).getTime() - at) / 60_000))} min, or ask the owner to set a new PIN.` });
+  // a lock that has run out starts the count again
+  await q.query("update staff set failed_logins=0, locked_until=null where id=$1 and locked_until is not null and locked_until <= $2", [staffId, nowIso]);
+  const rows = await q.query<{ id: string; pin_hash: string; tries: number }>(
+    "update staff set failed_logins = failed_logins + 1 where id=$1 and active and locked_until is null returning id, pin_hash, failed_logins as tries",
+    [staffId],
+  );
+  const s = rows[0];
+  if (!s) {
+    const st = (await q.query<{ locked_until: Date | string | null; active: boolean }>("select locked_until, active from staff where id=$1", [staffId]))[0];
+    return st?.active && st.locked_until ? locked(st.locked_until) : { ok: false, error: "Wrong PIN. Try again." };
+  }
+  const tries = Number(s.tries);
+  const lockNow = async () => {
+    const until = new Date(at + PIN_LOCK_MINUTES * 60_000).toISOString();
+    await q.query("update staff set locked_until=$2 where id=$1", [s.id, until]);
+    return { ok: false as const, error: `Too many wrong PINs. This login is locked for ${PIN_LOCK_MINUTES} min.` };
+  };
+  if (tries > MAX_PIN_TRIES) return lockNow();
+  if (!verifyPin(pin, s.pin_hash)) {
+    if (tries >= MAX_PIN_TRIES) return lockNow();
+    const left = MAX_PIN_TRIES - tries;
+    return { ok: false, error: `Wrong PIN. ${left} ${left === 1 ? "try" : "tries"} left.` };
+  }
+  await q.query("update staff set failed_logins=0, locked_until=null where id=$1", [s.id]);
+  return { ok: true, id: s.id };
+}
+
 export async function saveStaff(q: Q, u: User, s: { id?: string; name: string; role: Role; pin?: string; active: boolean }): Promise<Patch> {
   if (!s.name?.trim()) throw new UserError("Name is missing");
   if (!["owner", "manager", "staff"].includes(s.role)) throw new UserError("Pick a role");
@@ -552,7 +639,8 @@ export async function saveStaff(q: Q, u: User, s: { id?: string; name: string; r
   if (s.id) {
     const res = await q.query("update staff set name=$2, role=$3, active=$4 where id=$1 returning id", [s.id, s.name.trim(), s.role, s.active]);
     if (!res.length) throw new UserError("That person no longer exists");
-    if (s.pin) await q.query("update staff set pin_hash=$2 where id=$1", [s.id, hashPin(s.pin)]);
+    // a new PIN also unlocks a login locked by wrong guesses
+    if (s.pin) await q.query("update staff set pin_hash=$2, failed_logins=0, locked_until=null where id=$1", [s.id, hashPin(s.pin)]);
   } else {
     if (!s.pin) throw new UserError("Set a 4-digit PIN for the new person");
     await q.query("insert into staff (id, name, role, pin_hash, active) values ($1,$2,$3,$4,$5)", [newId("st"), s.name.trim(), s.role, hashPin(s.pin), s.active]);

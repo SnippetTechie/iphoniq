@@ -105,6 +105,7 @@ export function BillDoc({
                 <td className="py-2.5">
                   <div className={cn("font-semibold", ret && "line-through opacity-60")}>{l.description}</div>
                   <div className="font-mono text-[12.5px] text-ink-3">IMEI {prettyImei(l.imei)}</div>
+                  {l.addedAt && !ret && <div className="text-[12.5px] font-semibold text-brand">Added {day(l.addedAt)}</div>}
                   {ret && (
                     <div className="text-[12.5px] font-semibold text-st-scrap">
                       Returned {day(ret.at)}

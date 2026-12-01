@@ -157,7 +157,7 @@ export type Buyer = {
 
 export const buyerLabel = (b: Pick<Buyer, "kind" | "name" | "company">) => (b.kind === "b2b" && b.company ? b.company : b.name);
 
-export type SaleLine = { phoneId: string; price: number; imei: string; description: string };
+export type SaleLine = { phoneId: string; price: number; imei: string; description: string; /** set when the phone was added after the bill was made */ addedAt?: string };
 
 /** One sale = one bill. A dealer can take many phones in one sale. */
 export type Sale = {

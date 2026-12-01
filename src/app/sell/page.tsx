@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
-import { Plus, ReceiptText, Search, ShieldCheck, Trash2, UserCheck, X } from "lucide-react";
+import { FilePlus2, Plus, ReceiptText, Search, ShieldCheck, Trash2, UserCheck, X } from "lucide-react";
 import { useStore } from "@/lib/data/store";
 import { useUI } from "@/lib/ui-store";
 import { can } from "@/lib/roles";
-import { searchPhones } from "@/lib/data/selectors";
+import { saleMoney, searchPhones } from "@/lib/data/selectors";
 import { sellProblems } from "@/lib/data/rules";
 import { buyerLabel, CONDITIONS, phoneTitle, SALE_WARRANTIES, STATUS, STATUS_ORDER, type Phone, type PhoneStatus } from "@/lib/data/types";
 import { cleanImei } from "@/lib/imei";
@@ -32,6 +33,17 @@ export default function SellPage() {
   const phones = useStore((s) => s.phones);
   const settings = useStore((s) => s.settings);
   const sell = useStore((s) => s.sell);
+  const addToSale = useStore((s) => s.addToSale);
+  const sales = useStore((s) => s.sales);
+  const buyers = useStore((s) => s.buyers);
+  const buyerPayments = useStore((s) => s.buyerPayments);
+  const returns = useStore((s) => s.returns);
+  const router = useRouter();
+  // "Add more phones" on a bill opens Sell with ?addTo=<bill id>: same screen, the buyer is the bill's
+  const addToId = useSearchParams().get("addTo");
+  const target = useMemo(() => (addToId ? sales.find((x) => x.id === addToId) : undefined), [addToId, sales]);
+  const targetBuyer = target ? buyers.find((b) => b.id === target.buyerId) : undefined;
+  const targetMoney = useMemo(() => (target ? saleMoney(target, buyerPayments, returns) : undefined), [target, buyerPayments, returns]);
   const openBill = useUI((s) => s.openBill);
   const openPhone = useUI((s) => s.openPhone);
   const canPrice = can(user.role, "editPhone");
@@ -88,7 +100,7 @@ export default function SellPage() {
       (buyer.fresh.name.trim() && buyer.fresh.phone.replace(/\D/g, "").length >= 10 && (buyer.fresh.kind === "b2c" || buyer.fresh.company?.trim())));
   const blockedReason = !lines.length
     ? "Add a phone"
-    : !buyerReady
+    : !target && !buyerReady
       ? "Pick or add the buyer"
       : tooLow.length
         ? "Price is below the lowest allowed"
@@ -98,7 +110,31 @@ export default function SellPage() {
             ? "Price below cost"
             : null;
 
+  function leaveAddMode() {
+    router.replace("/sell");
+  }
+
+  async function submitAdd() {
+    if (!target) return;
+    setBusy(true);
+    const res = await addToSale({
+      saleId: target.id,
+      lines: lines.map((l) => ({ phoneId: l.phone.id, price: Number(l.price) })),
+      payments: toLines(payLines),
+      allowBelowCost: belowCost,
+    });
+    setBusy(false);
+    if (!res.ok) return toast.error(res.error);
+    toast.success(`Added ${lines.length} phone${lines.length === 1 ? "" : "s"} to ${res.code}`);
+    openBill(res.saleId);
+    setLines([]);
+    setPay(null);
+    setBelowCost(false);
+    leaveAddMode();
+  }
+
   async function submit() {
+    if (target) return submitAdd();
     if (!buyer) return;
     setBusy(true);
     const res = await sell({
@@ -130,9 +166,15 @@ export default function SellPage() {
       {/* left: find phones */}
       <section className="min-w-0">
         <h1 className="font-display text-[26px] font-bold sm:text-[30px]">Sell</h1>
+        {target ? (
+          <p className="mt-1 text-[15px] text-ink-2">
+            Scan or tap <b>Add</b> on each phone the dealer is taking now, then press <b>Add to {target.code}</b>. The bill link they already have shows the new total.
+          </p>
+        ) : (
         <p className="mt-1 text-[15px] text-ink-2">
           <b>1.</b> Scan or type the last 4–5 IMEI digits <span className="text-ink-3">·</span> <b>2.</b> Pick the buyer <span className="text-ink-3">·</span> <b>3.</b> Complete the sale. The bill is made for you, ready for WhatsApp.
         </p>
+        )}
 
         <div className="mt-5 flex gap-2">
           <div className="relative flex-1">
@@ -254,7 +296,15 @@ export default function SellPage() {
         <div className="card overflow-hidden">
           <div className="flex items-center justify-between border-b border-line-soft px-5 py-4">
             <h2 className="flex items-center gap-2 font-display text-[18px] font-bold">
-              <ReceiptText className="size-5 text-brand" /> This sale
+              {target ? (
+                <>
+                  <FilePlus2 className="size-5 text-brand" /> Add to {target.code}
+                </>
+              ) : (
+                <>
+                  <ReceiptText className="size-5 text-brand" /> This sale
+                </>
+              )}
             </h2>
             {lines.length > 0 && (
               <button onClick={() => setLines([])} className="text-[13px] font-semibold text-ink-3 hover:text-st-scrap">
@@ -263,10 +313,35 @@ export default function SellPage() {
             )}
           </div>
 
-          <div className="border-b border-line-soft px-5 py-4">
-            <p className="eyebrow mb-2">Buyer</p>
-            <BuyerPicker value={buyer} onChange={setBuyer} />
-          </div>
+          {addToId && !target ? (
+            <div className="border-b border-line-soft bg-st-repair-bg/50 px-5 py-4 text-[13.5px]">
+              That bill wasn&apos;t found.{" "}
+              <button onClick={leaveAddMode} className="font-semibold text-brand underline">
+                Make a new sale instead
+              </button>
+            </div>
+          ) : target ? (
+            <div className="border-b border-line-soft bg-brand-soft/40 px-5 py-4">
+              <p className="eyebrow mb-1.5">Adding phones to an existing bill</p>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="truncate font-semibold">{targetBuyer ? buyerLabel(targetBuyer) : "Buyer"}</div>
+                  <div className="text-[12.5px] text-ink-2">
+                    {target.code} · {target.lines.length} phone{target.lines.length === 1 ? "" : "s"} · {rupees(targetMoney?.value ?? target.total)}
+                    {targetMoney && targetMoney.due > 0 && <span className="font-semibold text-st-scrap"> · {rupees(targetMoney.due)} due</span>}
+                  </div>
+                </div>
+                <button onClick={leaveAddMode} className="shrink-0 text-[13px] font-semibold text-ink-3 hover:text-ink">
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="border-b border-line-soft px-5 py-4">
+              <p className="eyebrow mb-2">Buyer</p>
+              <BuyerPicker value={buyer} onChange={setBuyer} />
+            </div>
+          )}
 
           <div className="px-5 py-4">
             <p className="eyebrow mb-2">Phones {lines.length > 0 && `· ${lines.length}`}</p>
@@ -320,7 +395,7 @@ export default function SellPage() {
               <PaymentSplit value={payLines} onChange={setPay} total={total} />
               <p className="mt-1.5 text-[12px] text-ink-3">Leave an amount empty or lower for credit: the rest shows as pending on the bill.</p>
             </div>
-            <div className="grid grid-cols-2 gap-2">
+            {!target && <div className="grid grid-cols-2 gap-2">
               <label className="block">
                 <span className="mb-1 flex items-center gap-1 text-[12.5px] font-semibold text-ink-2">
                   <UserCheck className="size-3.5" /> Sold by
@@ -343,7 +418,7 @@ export default function SellPage() {
                   ))}
                 </Select>
               </label>
-            </div>
+            </div>}
             {under.length > 0 && (
               <div className="rounded-xl bg-st-scrap-bg px-3.5 py-3 text-[13px] text-st-scrap">
                 {under.length} phone{under.length === 1 ? " is" : "s are"} below the buying price.
@@ -358,13 +433,13 @@ export default function SellPage() {
               </div>
             )}
             <div className="flex items-baseline justify-between pt-1">
-              <span className="text-[15px] font-semibold">Total</span>
+              <span className="text-[15px] font-semibold">{target ? "Adding" : "Total"}</span>
               <span className="font-display text-[30px] font-bold leading-none">{rupees(total)}</span>
             </div>
             <Button size="lg" className="h-14 w-full rounded-2xl text-[16px]" disabled={busy || !!blockedReason} onClick={submit}>
-              {busy ? "Saving…" : blockedReason ?? `Complete sale · ${rupees(total)}`}
+              {busy ? "Saving…" : blockedReason ?? (target ? `Add to ${target.code} · ${rupees(total)}` : `Complete sale · ${rupees(total)}`)}
             </Button>
-            <p className="text-center text-[12.5px] text-ink-3">{buyer && "existing" in buyer ? `Sells to ${buyerLabel(buyer.existing)} and makes their bill.` : "Completing the sale makes the bill automatically."}</p>
+            <p className="text-center text-[12.5px] text-ink-3">{target ? `The bill goes up by ${rupees(total)}; the same link shows the new bill.` : buyer && "existing" in buyer ? `Sells to ${buyerLabel(buyer.existing)} and makes their bill.` : "Completing the sale makes the bill automatically."}</p>
           </div>
         </div>
       </aside>

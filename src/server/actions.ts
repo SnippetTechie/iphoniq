@@ -5,7 +5,6 @@ import { currentUser, endSession, NotAllowed, requireUser, startSession } from "
 import { forRole, loadSnapshot, type Patch } from "./repo";
 import * as svc from "./service";
 import { loadSampleData } from "./seed-db";
-import { verifyPin } from "./pin";
 import type { Permission } from "@/lib/roles";
 import type { PhoneInput } from "@/lib/data/rules";
 import type { AccountKind, PaymentLine, PaymentMode, Role, Settings, Staff } from "@/lib/data/types";
@@ -49,11 +48,10 @@ async function run<X extends object>(permission: Permission, fn: (q: Q, user: St
 export async function login(staffId: string, pin: string): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
     const db = await getDb();
-    const rows = await db.query<{ id: string; pin_hash: string; active: boolean }>("select id, pin_hash, active from staff where id=$1", [staffId]);
-    const s = rows[0];
     await new Promise((r) => setTimeout(r, 350)); // makes guessing PINs slow
-    if (!s || !s.active || !verifyPin(pin, s.pin_hash)) return { ok: false, error: "Wrong PIN. Try again." };
-    await startSession(s.id);
+    const res = await svc.checkPin(db, String(staffId), String(pin));
+    if (!res.ok) return res;
+    await startSession(res.id);
     return { ok: true };
   } catch (e) {
     console.error("login failed", e);
@@ -87,6 +85,10 @@ export async function importStock(input: { rows: svc.ImportRow[]; alreadyPaid: b
 
 export async function sell(input: svc.SellInput) {
   return run("sell", (q, u) => svc.sell(q, u, input));
+}
+
+export async function addToSale(input: { saleId: string; lines: { phoneId: string; price: number }[]; payments?: PaymentLine[]; allowBelowCost?: boolean }) {
+  return run("sell", (q, u) => svc.addToSale(q, u, input));
 }
 
 export async function recordReturn(input: { phoneId: string; reason: string; refund: number; accountId?: string }) {

@@ -43,6 +43,7 @@ type Actions = {
   updatePhone: (i: PhoneInput & { id: string }) => Promise<Ok | Fail>;
   importStock: (i: { rows: ImportRow[]; alreadyPaid: boolean }) => Promise<Ok<{ imported: number; incomplete: number; codes: string[] }> | Fail>;
   sell: (i: SellInput) => Promise<Ok<{ saleId: string; code: string }> | Fail>;
+  addToSale: (i: { saleId: string; lines: { phoneId: string; price: number }[]; payments?: PaymentLine[]; allowBelowCost?: boolean }) => Promise<Ok<{ saleId: string; code: string }> | Fail>;
   recordReturn: (i: { phoneId: string; reason: string; refund: number; accountId?: string }) => Promise<Ok | Fail>;
   saveBuyer: (b: BuyerInput) => Promise<Ok | Fail>;
   recordBuyerPayment: (i: { saleId: string; payments?: PaymentLine[]; amount?: number; mode?: PaymentMode; note?: string }) => Promise<Ok | Fail>;
@@ -152,6 +153,7 @@ export const useStore = create<State & Actions>()((set, get) => {
     updatePhone: (i) => call(() => api.updatePhone(i)),
     importStock: (i) => call(() => api.importStock(i)),
     sell: (i) => call(() => api.sell(i)),
+    addToSale: (i) => call(() => api.addToSale(i)),
     recordReturn: (i) => call(() => api.recordReturn(i)),
     saveBuyer: (b) => call(() => api.saveBuyer(b)),
     recordBuyerPayment: (i) => call(() => api.recordBuyerPayment(i)),

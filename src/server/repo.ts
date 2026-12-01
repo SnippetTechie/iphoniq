@@ -173,13 +173,13 @@ export async function salesByIds(q: Q, ids?: string[]): Promise<Sale[]> {
     ? await q.query<Row>("select * from sales where id = any($1)", [ids])
     : await q.query<Row>("select * from sales order by at desc");
   const items = ids
-    ? await q.query<Row>("select * from sale_items where sale_id = any($1)", [ids])
-    : await q.query<Row>("select * from sale_items");
+    ? await q.query<Row>("select * from sale_items where sale_id = any($1) order by added_at nulls first, imei", [ids])
+    : await q.query<Row>("select * from sale_items order by added_at nulls first, imei");
   const bySale = new Map<string, SaleLine[]>();
   for (const i of items)
     bySale.set(i.sale_id as string, [
       ...(bySale.get(i.sale_id as string) ?? []),
-      { phoneId: i.phone_id as string, price: Number(i.price), imei: i.imei as string, description: i.description as string },
+      { phoneId: i.phone_id as string, price: Number(i.price), imei: i.imei as string, description: i.description as string, addedAt: iso(i.added_at) },
     ]);
   return rows.map((r) => ({
     id: r.id as string,
