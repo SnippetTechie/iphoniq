@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { toast } from "sonner";
-import { BatteryMedium, Pencil, Undo2 } from "lucide-react";
+import { BatteryMedium, Pencil, ScanLine, Undo2 } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useStore } from "@/lib/data/store";
 import { useUI } from "@/lib/ui-store";
 import { can } from "@/lib/roles";
@@ -104,6 +105,8 @@ function ViewPhone({ phone: p, showCost, onEdit, onReturn }: { phone: Phone; sho
   const sale = useStore((s) => s.sales.find((x) => x.id === p.saleId));
   const buyer = useStore((s) => s.buyers.find((x) => x.id === sale?.buyerId));
   const openBill = useUI((s) => s.openBill);
+  const closePhone = useUI((s) => s.closePhone);
+  const router = useRouter();
   const blocked = p.stage === "in_stock" ? sellProblems(p) : [];
   const margin = p.price - p.cost;
   const age = ageMonths(p.activatedOn);
@@ -123,7 +126,7 @@ function ViewPhone({ phone: p, showCost, onEdit, onReturn }: { phone: Phone; sho
             </span>
           </Fact>
         ) : (
-          <Fact label="Kept at">{p.location}</Fact>
+          <Fact label="Added">{shortDate(p.addedAt)}</Fact>
         )}
         <Fact label="Comes with">{phoneFacts(p)[0]}</Fact>
         {p.battery ? (
@@ -141,8 +144,12 @@ function ViewPhone({ phone: p, showCost, onEdit, onReturn }: { phone: Phone; sho
         )}
         {p.condition && <Fact label="Condition">{CONDITIONS[p.condition]}</Fact>}
         {p.warrantyUntil && <Fact label="Warranty until">{shortDate(p.warrantyUntil)}</Fact>}
-        {showCost && <Fact label="Kept at">{p.location}</Fact>}
         {p.stage === "in_stock" && <Fact label="In stock for">{daysInStock(p)} days</Fact>}
+        {p.stage === "in_stock" && p.minPrice !== undefined && p.minPrice < p.price && (
+          <Fact label="Can go down to" className="bg-st-ready-bg">
+            <span className="text-st-ready">{rupees(p.minPrice)}</span>
+          </Fact>
+        )}
       </div>
       {p.conditionNote && <p className="mt-3 rounded-xl border border-line px-3.5 py-2.5 text-[14.5px] italic text-ink-2">“{p.conditionNote}”</p>}
 
@@ -173,6 +180,18 @@ function ViewPhone({ phone: p, showCost, onEdit, onReturn }: { phone: Phone; sho
       )}
 
       <div className="mt-5 flex flex-wrap gap-2">
+        {p.stage === "in_stock" && !blocked.length && can(user.role, "sell") && (
+          <Button
+            className="w-full sm:w-auto"
+            onClick={() => {
+              closePhone();
+              // open Sell (or stay on it) with this phone on the bill
+              router.push(`/sell?add=${p.id}`);
+            }}
+          >
+            <ScanLine /> Sell this phone
+          </Button>
+        )}
         {can(user.role, "editPhone") && (
           <Button variant="outline" onClick={onEdit}>
             <Pencil /> Edit

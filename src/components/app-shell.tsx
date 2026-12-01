@@ -103,6 +103,20 @@ function Splash({ text }: { text: string }) {
   );
 }
 
+/** The shop's own logo if the owner added one, otherwise the iPhoniq mark. */
+function ShopMark({ logo }: { logo?: string }) {
+  if (logo)
+    return (
+      // eslint-disable-next-line @next/next/no-img-element -- a small data-URL logo
+      <img src={logo} alt="" className="size-9 rounded-xl border border-line-soft bg-surface object-contain" />
+    );
+  return (
+    <span className="grid size-9 place-items-center rounded-xl bg-brand-deep text-tag">
+      <LogoMark className="h-7 w-5 rounded-[6px] border-[1.5px] [&>span:last-child]:text-[8px]" />
+    </span>
+  );
+}
+
 function Avatar({ name, className }: { name: string; className?: string }) {
   return <span className={cn("grid size-9 shrink-0 place-items-center rounded-full bg-brand-soft font-display text-sm font-bold text-brand-deep", className)}>{name.trim()[0]}</span>;
 }
@@ -182,9 +196,7 @@ function StaffApp({ children, pathname }: { children: React.ReactNode; pathname:
       {/* sidebar */}
       <aside className="fixed inset-y-0 left-0 z-30 hidden w-[248px] flex-col border-r border-line-soft bg-surface lg:flex">
         <Link href={HOME_FOR[user.role]} className="flex items-center gap-3 px-5 pb-4 pt-5">
-          <span className="grid size-9 place-items-center rounded-xl bg-brand-deep text-tag">
-            <LogoMark className="h-7 w-5 rounded-[6px] border-[1.5px] [&>span:last-child]:text-[8px]" />
-          </span>
+          <ShopMark logo={settings?.logo} />
           <span className="leading-tight">
             <span className="block font-display text-[17px] font-bold">{shop}</span>
             <span className="block text-[12px] text-ink-3">Phone stock & sales</span>
@@ -234,10 +246,8 @@ function StaffApp({ children, pathname }: { children: React.ReactNode; pathname:
       {/* top bar */}
       <header className="sticky top-0 z-20 border-b border-line-soft bg-mist/85 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-[1320px] items-center gap-3 px-4 sm:px-6 lg:px-8">
-          <Link href={HOME_FOR[user.role]} className="flex items-center gap-2 lg:hidden">
-            <span className="grid size-9 place-items-center rounded-xl bg-brand-deep text-tag">
-              <LogoMark className="h-7 w-5 rounded-[6px] border-[1.5px] [&>span:last-child]:text-[8px]" />
-            </span>
+          <Link href={HOME_FOR[user.role]} className="flex items-center gap-2 lg:hidden" aria-label={shop}>
+            <ShopMark logo={settings?.logo} />
           </Link>
           <span className="hidden font-display text-[17px] font-bold text-ink-2 xl:block">{title}</span>
           <button
@@ -290,12 +300,21 @@ function StaffApp({ children, pathname }: { children: React.ReactNode; pathname:
       </main>
 
       {/* phone tab bar */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden">
+      <nav
+        className="fixed inset-x-0 bottom-0 z-30 grid border-t border-line bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
+        style={{ gridTemplateColumns: `repeat(${mobile.length + 1}, minmax(0, 1fr))` }}
+      >
         {mobile.map((item) => {
           const active = isActive(pathname, item.href);
           return (
-            <Link key={item.href} href={item.href} className={cn("flex flex-col items-center gap-1 py-2.5 text-[11.5px] font-semibold", active ? "text-brand" : "text-ink-3")}>
-              <item.icon className="size-[21px]" strokeWidth={active ? 2.4 : 1.9} />
+            <Link
+              key={item.href}
+              href={item.href}
+              aria-current={active ? "page" : undefined}
+              className={cn("relative flex flex-col items-center gap-1 py-2.5 text-[11.5px] font-semibold transition-colors", active ? "text-brand" : "text-ink-3")}
+            >
+              {active && <span className="absolute inset-x-1/4 top-0 h-[3px] rounded-b-full bg-brand" />}
+              <item.icon className="size-[22px]" strokeWidth={active ? 2.4 : 1.9} />
               {item.label === "Dashboard" ? "Home" : item.label}
             </Link>
           );

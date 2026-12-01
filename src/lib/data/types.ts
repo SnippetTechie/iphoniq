@@ -224,7 +224,25 @@ export type Settings = {
   phone: string;
   billNote: string; // printed at the bottom of every bill
   billPrefix: string;
+  /* how the bill looks */
+  billTitle: string; // "Bill", "Invoice", "Cash memo"…
+  email: string;
+  gstin: string; // optional; printed only when filled in
+  logo: string; // small image as a data URL, or ""
+  accent: string; // colour of the shop name and totals on the bill
+  thankYou: string;
+  showSalesman: boolean;
+  showWarranty: boolean;
+  showPaidTo: boolean; // name the account each payment went to
+  /* how a buyer can pay the balance */
+  upiId: string;
+  upiName: string;
+  bankDetails: string;
 };
+
+/** Colours the owner can pick for the bill. */
+export const BILL_ACCENTS = ["#3d36d9", "#15143b", "#0e7a73", "#1d5fd1", "#a35a00", "#b4233c", "#13152a"] as const;
+export const BILL_TITLES = ["Bill", "Invoice", "Cash memo", "Sales bill", "Estimate"] as const;
 
 export type DataMode = "sample" | "live";
 

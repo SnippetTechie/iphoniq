@@ -8,7 +8,7 @@ import { useUI } from "@/lib/ui-store";
 import { can } from "@/lib/roles";
 import { daysInStock, nowMs, searchPhones, sum } from "@/lib/data/selectors";
 import { ageMonths, sellProblems } from "@/lib/data/rules";
-import { CONDITIONS, CONTENTS, phoneTitle, STATUS, STATUS_ORDER, type Location, type Phone, type PhoneStatus } from "@/lib/data/types";
+import { CONDITIONS, CONTENTS, phoneTitle, STATUS, STATUS_ORDER, type Phone, type PhoneStatus } from "@/lib/data/types";
 import { count, rupees, rupeesShort } from "@/lib/format";
 import { PageHeader } from "@/components/page-header";
 import { Input, Select } from "@/components/ui/fields";
@@ -32,7 +32,6 @@ export default function StockPage() {
   const params = useSearchParams();
   const [tab, setTab] = useState<Tab>(() => (["in_stock", "sold", "all", "attention", "details", "warranty"].includes(params.get("tab") ?? "") ? (params.get("tab") as Tab) : "in_stock"));
   const [status, setStatus] = useState<PhoneStatus | "all">("all");
-  const [loc, setLoc] = useState<Location | "all">("all");
   const [brand, setBrand] = useState("all");
 
   const inStock = useMemo(() => phones.filter((p) => p.stage === "in_stock"), [phones]);
@@ -48,11 +47,10 @@ export default function StockPage() {
   const list = useMemo(() => {
     const base = (tab === "in_stock" ? inStock : tab === "sold" ? phones.filter((p) => p.stage === "sold") : tab === "attention" ? attention : tab === "details" ? incomplete : tab === "warranty" ? warrantySoon : phones)
       .filter((p) => status === "all" || p.status === status)
-      .filter((p) => loc === "all" || p.location === loc)
       .filter((p) => brand === "all" || p.brand === brand);
     const found = searchPhones(base, q);
     return q.trim() ? found : [...found].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-  }, [phones, inStock, attention, incomplete, warrantySoon, tab, status, loc, brand, q]);
+  }, [phones, inStock, attention, incomplete, warrantySoon, tab, status, brand, q]);
 
 
 
@@ -142,7 +140,7 @@ export default function StockPage() {
                 {blocked[0].startsWith("Find") ? <Lock className="size-3" /> : <ShieldAlert className="size-3" />} can&apos;t sell
               </div>
             ) : (
-              <div className="text-[12px] text-ink-3">{p.location}</div>
+              <div className="text-[12px] text-st-ready">ready to sell</div>
             )}
           </div>
         );
@@ -228,7 +226,7 @@ export default function StockPage() {
       />
 
       <div className="my-4 flex flex-wrap gap-2">
-        <div className="relative min-w-[240px] flex-1">
+        <div className="relative w-full sm:w-auto sm:min-w-[240px] sm:flex-1">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-ink-3" />
           <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Last digits of IMEI, or “15 pro blue”" className="pl-10" />
           {q && (
@@ -237,24 +235,19 @@ export default function StockPage() {
             </button>
           )}
         </div>
-        <Select value={brand} onChange={(e) => setBrand(e.target.value)} className="w-36" aria-label="Brand">
+        <Select value={brand} onChange={(e) => setBrand(e.target.value)} className="min-w-0 flex-1 sm:w-36 sm:flex-none" aria-label="Brand">
           <option value="all">All brands</option>
           {brands.map((b) => (
             <option key={b}>{b}</option>
           ))}
         </Select>
-        <Select value={status} onChange={(e) => setStatus(e.target.value as PhoneStatus | "all")} className="w-40" aria-label="Status">
+        <Select value={status} onChange={(e) => setStatus(e.target.value as PhoneStatus | "all")} className="min-w-0 flex-1 sm:w-40 sm:flex-none" aria-label="Status">
           <option value="all">Any status</option>
           {STATUS_ORDER.map((s) => (
             <option key={s} value={s}>
               {STATUS[s].short}
             </option>
           ))}
-        </Select>
-        <Select value={loc} onChange={(e) => setLoc(e.target.value as Location | "all")} className="w-40" aria-label="Location">
-          <option value="all">Shop + godown</option>
-          <option>Shop</option>
-          <option>Godown</option>
         </Select>
         <ScanButton
           className="h-11"
@@ -268,7 +261,7 @@ export default function StockPage() {
       </div>
 
       <DataTable
-        key={`${tab}-${status}-${loc}-${brand}-${q}`}
+        key={`${tab}-${status}-${brand}-${q}`}
         rows={list}
         columns={columns}
         rowKey={(p) => p.id}
@@ -281,10 +274,11 @@ export default function StockPage() {
             <div className="flex items-center gap-3">
               <PhoneGlyph colour={p.colour} />
               <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="truncate font-semibold">{phoneTitle(p)}</span>
+                <div className="truncate font-semibold">{p.brand === "Apple" ? p.model : `${p.brand} ${p.model}`}</div>
+                <div className="truncate text-[12.5px] text-ink-3">
+                  {p.storage >= 1024 ? `${p.storage / 1024} TB` : p.storage ? `${p.storage} GB` : "? GB"} · {p.colour || "?"}
                 </div>
-                <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                <div className="mt-1 flex flex-wrap items-center gap-1.5">
                   <StatusPill status={p.status} className="px-2 py-0.5 text-[11.5px]" />
                   {p.grade && <GradeBadge grade={p.grade} className="size-5 text-[11px]" />}
                   {p.battery && p.status === "pre_owned" && <span className={cn("text-[12px] font-semibold", p.battery < 80 ? "text-st-scrap" : "text-ink-3")}>{p.battery}%</span>}

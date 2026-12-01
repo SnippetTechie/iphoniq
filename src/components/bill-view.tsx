@@ -12,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { PaymentSplit, draftTotal, toLines, useDefaultAccount, type DraftLine } from "@/components/payment-split";
 import { BillDoc } from "@/components/bill-doc";
 import { saleMoney } from "@/lib/data/selectors";
-import { buyerLabel, type Buyer, type Sale } from "@/lib/data/types";
+import { buyerLabel, type Buyer, type Sale, type Settings } from "@/lib/data/types";
 import { rupees } from "@/lib/format";
 
 export const billLink = (s: Sale) => `${window.location.origin}/b/${s.token}`;
@@ -72,38 +72,46 @@ function BillPanel({ sale }: { sale: Sale }) {
   const closeBill = useUI((s) => s.closeBill);
   return (
     <div className="p-4 pt-14 sm:p-6 sm:pt-14">
-      <div className="no-print mb-4 flex flex-wrap gap-2">
-        <Button onClick={() => shareOnWhatsApp(sale, buyer, settings.shopName)} className="bg-[#1f9d55] hover:bg-[#178246]">
-          <MessageCircle /> WhatsApp
-        </Button>
-        <Button onClick={() => shareBill(sale, buyer, settings.shopName)}>
-          <Share2 /> Share
-        </Button>
-        <Button
-          variant="outline"
-          onClick={async () => {
-            await navigator.clipboard.writeText(billLink(sale)).catch(() => undefined);
-            toast.success("Bill link copied");
-          }}
-        >
-          <Copy /> Copy link
-        </Button>
-        <Button variant="outline" onClick={() => window.print()}>
-          <Printer /> Print
-        </Button>
-        {can(user.role, "sell") && (
+      <div className="no-print mb-4 space-y-2">
+        <div className="grid grid-cols-2 gap-2 sm:flex">
+          <Button onClick={() => shareOnWhatsApp(sale, buyer, settings.shopName)} className="bg-[#1f9d55] hover:bg-[#178246]">
+            <MessageCircle /> WhatsApp
+          </Button>
+          <Button onClick={() => shareBill(sale, buyer, settings.shopName)}>
+            <Share2 /> Share
+          </Button>
+        </div>
+        <div className="flex flex-wrap gap-2">
           <Button
             variant="outline"
-            onClick={() => {
-              closeBill();
-              router.push(`/sell?addTo=${sale.id}`);
+            size="sm"
+            className="h-9"
+            onClick={async () => {
+              await navigator.clipboard.writeText(billLink(sale)).catch(() => undefined);
+              toast.success("Bill link copied");
             }}
           >
-            <FilePlus2 /> Add more phones
+            <Copy /> Copy link
           </Button>
-        )}
+          <Button variant="outline" size="sm" className="h-9" onClick={() => window.print()}>
+            <Printer /> Print
+          </Button>
+          {can(user.role, "sell") && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-9"
+              onClick={() => {
+                closeBill();
+                router.push(`/sell?addTo=${sale.id}`);
+              }}
+            >
+              <FilePlus2 /> Add more phones
+            </Button>
+          )}
+        </div>
       </div>
-      <BillDoc sale={sale} buyer={buyer} settings={settings} payments={payments} returns={returns} accounts={accounts} className="border-0 p-0 shadow-none sm:p-0" />
+      <BillDoc sale={sale} buyer={buyer} settings={settings} payments={payments} returns={returns} accounts={accounts} className="rounded-2xl border border-line-soft shadow-none" />
       {money.due > 0 && can(user.role, "payments") && (
         <>
           <ReminderButton sale={sale} due={money.due} />
@@ -121,8 +129,10 @@ function BillPanel({ sale }: { sale: Sale }) {
 }
 
 /** WhatsApp text for a payment reminder. */
-export function reminderText(sale: Sale, buyer: Buyer | undefined, due: number, shop: string) {
-  return `Hi ${buyer?.name ?? ""}, a gentle reminder from ${shop}: ${rupees(due)} is pending on bill ${sale.code}. You can see the bill here: ${billLink(sale)}. Thank you!`;
+export function reminderText(sale: Sale, buyer: Buyer | undefined, due: number, settings: Pick<Settings, "shopName" | "upiId" | "upiName"> | null) {
+  const shop = settings?.shopName || "our shop";
+  const pay = settings?.upiId ? ` You can pay by UPI to ${settings.upiId}${settings.upiName ? ` (${settings.upiName})` : ""}, or scan the QR code on the bill.` : "";
+  return `Hi ${buyer?.name ?? ""}, a gentle reminder from ${shop}: ${rupees(due)} is pending on bill ${sale.code}.${pay} Bill: ${billLink(sale)} Thank you!`;
 }
 
 /** Open WhatsApp with the reminder, and count it on the bill. */
@@ -132,7 +142,7 @@ export function useSendReminder() {
   return async (sale: Sale, buyer: Buyer | undefined, due: number) => {
     const digits = (buyer?.phone ?? "").replace(/\D/g, "");
     const to = digits.length === 10 ? `91${digits}` : digits;
-    window.open(`https://wa.me/${to}?text=${encodeURIComponent(reminderText(sale, buyer, due, settings?.shopName ?? "our shop"))}`, "_blank", "noopener");
+    window.open(`https://wa.me/${to}?text=${encodeURIComponent(reminderText(sale, buyer, due, settings))}`, "_blank", "noopener");
     const res = await remind(sale.id);
     if (!res.ok) toast.error(res.error);
   };

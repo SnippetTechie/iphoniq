@@ -1,7 +1,10 @@
 "use client";
 
+import { useState } from "react";
 import { Banknote, Landmark, Plus, Smartphone, X } from "lucide-react";
 import { useStore } from "@/lib/data/store";
+import { can } from "@/lib/roles";
+import { AccountDialog, accountLabel } from "@/components/account-form";
 import { Input, Select } from "@/components/ui/fields";
 import { rupees } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -39,6 +42,9 @@ export function PaymentSplit({
   className?: string;
 }) {
   const accounts = useStore((s) => s.accounts).filter((a) => a.active);
+  const role = useStore((s) => s.user?.role);
+  const canAdd = can(role, "accounts");
+  const [adding, setAdding] = useState<number | null>(null); // which line asked for a new account
   const sum = draftTotal(value);
   const left = total - sum;
   const set = (i: number, patch: Partial<DraftLine>) => onChange(value.map((l, j) => (j === i ? { ...l, ...patch } : l)));
@@ -53,13 +59,19 @@ export function PaymentSplit({
           <div key={i} className="flex items-center gap-2">
             <div className="relative min-w-0 flex-1">
               <Icon className="pointer-events-none absolute left-3 top-1/2 z-10 size-4 -translate-y-1/2 text-ink-3" />
-              <Select value={l.accountId} onChange={(e) => set(i, { accountId: e.target.value })} aria-label={direction === "in" ? "Paid to account" : "Paid from account"} className="[&_select]:pl-9">
+              <Select
+                value={l.accountId}
+                onChange={(e) => (e.target.value === NEW ? setAdding(i) : set(i, { accountId: e.target.value }))}
+                aria-label={direction === "in" ? "Paid to account" : "Paid from account"}
+                className="[&_select]:pl-9"
+              >
+                {!acc && <option value="">Pick an account</option>}
                 {accounts.map((a) => (
                   <option key={a.id} value={a.id}>
-                    {a.name}
-                    {a.holder ? ` (${a.holder})` : ""}
+                    {accountLabel(a)}
                   </option>
                 ))}
+                {canAdd && <option value={NEW}>+ New account…</option>}
               </Select>
             </div>
             <Input
@@ -68,7 +80,7 @@ export function PaymentSplit({
               placeholder="₹0"
               value={l.amount}
               onChange={(e) => set(i, { amount: e.target.value.replace(/\D/g, "") })}
-              className="w-[120px] text-right font-semibold"
+              className="w-[112px] shrink-0 text-right font-semibold sm:w-[120px]"
             />
             {value.length > 1 ? (
               <button type="button" onClick={() => onChange(value.filter((_, j) => j !== i))} className="grid size-9 shrink-0 place-items-center rounded-lg text-ink-3 hover:bg-line-soft hover:text-st-scrap" aria-label="Remove this part">
@@ -95,6 +107,15 @@ export function PaymentSplit({
           </span>
         )}
       </div>
+      <AccountDialog
+        open={adding !== null}
+        onClose={(id) => {
+          if (id && adding !== null) set(adding, { accountId: id });
+          setAdding(null);
+        }}
+      />
     </div>
   );
 }
+
+const NEW = "__new_account__";

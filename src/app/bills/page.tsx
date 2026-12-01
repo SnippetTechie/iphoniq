@@ -205,31 +205,39 @@ export default function BillsPage() {
           },
         ]}
         card={(x) => (
-          <div className="flex items-center gap-3">
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <span className="truncate font-semibold">{name(x.s)}</span>
-                <MoneyPill status={x.m.status} className="px-2 py-0.5 text-[11.5px]" />
+          <div>
+            <div className="flex items-start gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[15px] font-semibold">{name(x.s)}</div>
+                <div className="truncate text-[12.5px] text-ink-3">
+                  {x.s.code} · {new Date(x.s.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}
+                </div>
+                <div className="truncate text-[12.5px] text-ink-3">{x.s.lines.length === 1 ? x.s.lines[0].description : `${x.s.lines.length} phones`}</div>
               </div>
-              <div className="truncate text-[12.5px] text-ink-3">
-                {x.s.code} · {new Date(x.s.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })} · {x.s.lines.length === 1 ? x.s.lines[0].description.split(" · ")[0] : `${x.s.lines.length} phones`}
+              <div className="shrink-0 text-right">
+                <div className="font-display text-[16px] font-bold">{rupees(x.m.value)}</div>
+                <MoneyPill status={x.m.status} className="mt-0.5 px-2 py-0.5 text-[11px]" />
               </div>
             </div>
-            <div className="text-right">
-              <div className="font-semibold">{rupees(x.m.value)}</div>
-              {x.m.due > 0 && <div className="text-[12px] font-semibold text-st-scrap">{rupees(x.m.due)} due</div>}
-            </div>
-            <span className="flex flex-col gap-1.5">
+            <div className="mt-2.5 flex items-center gap-2">
+              {x.m.due > 0 ? (
+                <span className="mr-auto text-[12.5px] font-semibold text-st-scrap">
+                  {rupees(x.m.due)} due
+                  {x.s.reminders > 0 && <span className="font-normal text-ink-3"> · reminded {x.s.reminders}×</span>}
+                </span>
+              ) : (
+                <span className="mr-auto" />
+              )}
               {x.m.due > 0 && can(user.role, "payments") && (
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
                     void sendReminder(x.s, buyerOf.get(x.s.buyerId), x.m.due);
                   }}
-                  className="grid size-9 place-items-center rounded-xl bg-st-booked-bg text-st-booked"
+                  className="flex h-9 items-center gap-1.5 rounded-xl bg-st-booked-bg px-3 text-[12.5px] font-semibold text-st-booked"
                   aria-label="Send payment reminder"
                 >
-                  <BellRing className="size-[18px]" />
+                  <BellRing className="size-4" /> Remind
                 </button>
               )}
               <button
@@ -237,10 +245,10 @@ export default function BillsPage() {
                   e.stopPropagation();
                   share(x.s);
                 }}
-                className="grid size-9 place-items-center rounded-xl bg-st-ready-bg text-st-ready"
+                className="flex h-9 items-center gap-1.5 rounded-xl bg-st-ready-bg px-3 text-[12.5px] font-semibold text-st-ready"
                 aria-label="Share on WhatsApp"
               >
-                <MessageCircle className="size-[18px]" />
+                <MessageCircle className="size-4" /> WhatsApp
               </button>
               <button
                 onClick={(e) => {
@@ -250,9 +258,9 @@ export default function BillsPage() {
                 className="grid size-9 place-items-center rounded-xl bg-brand-soft text-brand"
                 aria-label="Share to any app"
               >
-                <Share2 className="size-[18px]" />
+                <Share2 className="size-4" />
               </button>
-            </span>
+            </div>
           </div>
         )}
       />

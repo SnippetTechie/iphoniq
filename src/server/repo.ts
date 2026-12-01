@@ -244,6 +244,18 @@ export const DEFAULT_SETTINGS: Settings = {
   phone: "",
   billNote: "Pre-owned device. No GST charged. Please check the phone before leaving the shop.",
   billPrefix: "IQ",
+  billTitle: "Bill",
+  email: "",
+  gstin: "",
+  logo: "",
+  accent: "#3d36d9",
+  thankYou: "",
+  showSalesman: true,
+  showWarranty: true,
+  showPaidTo: true,
+  upiId: "",
+  upiName: "",
+  bankDetails: "",
 };
 
 export async function getSettings(q: Q): Promise<Settings> {

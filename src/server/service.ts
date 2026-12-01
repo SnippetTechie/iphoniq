@@ -15,6 +15,7 @@ import {
   type PaymentMode,
   type Role,
   type Settings,
+  BILL_ACCENTS,
   type Staff,
   type SupplierKind,
 } from "@/lib/data/types";
@@ -95,18 +96,33 @@ async function moneyLines(q: Q, lines: PaymentLine[] | undefined, legacy?: { amo
 }
 const sumOf = (xs: { amount: number }[]) => xs.reduce((s, x) => s + x.amount, 0);
 
-export async function saveAccount(q: Q, u: User, a: { id?: string; name: string; kind: AccountKind; holder?: string; opening?: number; active: boolean }): Promise<Patch> {
-  if (!a.name?.trim()) throw new UserError("Account name is missing");
+export async function saveAccount(
+  q: Q,
+  u: User,
+  a: { id?: string; name: string; kind: AccountKind; holder?: string; opening?: number; active: boolean },
+): Promise<Patch & { accountId: string }> {
+  const name = a.name?.trim().slice(0, 40);
+  if (!name) throw new UserError("Account name is missing");
   if (!["cash", "bank", "upi"].includes(a.kind)) throw new UserError("Pick cash, bank or UPI");
-  const vals = [a.name.trim(), a.kind, a.holder?.trim() || null, Math.round(Number(a.opening) || 0), a.active];
-  if (a.id) {
-    const r = await q.query("update accounts set name=$2, kind=$3, holder=$4, opening=$5, active=$6 where id=$1 returning id", [a.id, ...vals]);
-    if (!r.length) throw new UserError("That account no longer exists");
-  } else await q.query("insert into accounts (id, name, kind, holder, opening, active) values ($1,$2,$3,$4,$5,$6)", [newId("acc"), ...vals]);
+  const holder = a.holder?.trim().slice(0, 40) || null;
+  const same = await q.query<{ id: string }>("select id from accounts where lower(name)=lower($1) and coalesce(lower(holder),'')=coalesce(lower($2),'') and id <> coalesce($3,'')", [name, holder, a.id ?? null]);
+  if (same.length) throw new UserError(`There's already an account called ${name}${holder ? ` (${holder})` : ""}`);
+  // the opening balance is the owner's to set; anyone else keeps what's there (0 for a new account)
+  const owner = u.role === "owner";
+  let id = a.id;
+  if (id) {
+    const old = (await q.query<{ opening: number }>("select opening from accounts where id=$1", [id]))[0];
+    if (!old) throw new UserError("That account no longer exists");
+    const opening = owner ? Math.round(Number(a.opening) || 0) : Number(old.opening);
+    await q.query("update accounts set name=$2, kind=$3, holder=$4, opening=$5, active=$6 where id=$1", [id, name, a.kind, holder, opening, a.active]);
+  } else {
+    id = newId("acc");
+    await q.query("insert into accounts (id, name, kind, holder, opening, active) values ($1,$2,$3,$4,$5,true)", [id, name, a.kind, holder, owner ? Math.round(Number(a.opening) || 0) : 0]);
+  }
   const left = await q.query("select 1 from accounts where active");
   if (!left.length) throw new UserError("Keep at least one account switched on");
-  const l = await log(q, u, "account", `${a.id ? "Updated" : "Added"} account ${a.name.trim()}`);
-  return { accounts: await accountsList(q), activity: await activityPatch(q, [l]) };
+  const l = await log(q, u, "account", `${a.id ? "Updated" : "Added"} account ${name}${holder ? ` (${holder})` : ""}`);
+  return { accountId: id, accounts: await accountsList(q), activity: await activityPatch(q, [l]) };
 }
 
 export async function saveExpense(q: Q, u: User, e: { id?: string; at?: string; category: string; amount: number; accountId: string; note?: string }): Promise<Patch> {
@@ -653,12 +669,32 @@ export async function saveStaff(q: Q, u: User, s: { id?: string; name: string; r
 
 export async function saveSettings(q: Q, u: User, s: Settings): Promise<Patch> {
   if (!s.shopName?.trim()) throw new UserError("Shop name is missing");
+  const t = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+  const logo = typeof s.logo === "string" ? s.logo : "";
+  if (logo && !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(logo)) throw new UserError("The logo must be a PNG, JPG or WebP picture");
+  if (logo.length > 300_000) throw new UserError("The logo picture is too big. Use a smaller one");
+  const upiId = t(s.upiId, 60);
+  if (upiId && !/^[\w.\-]{2,}@[a-zA-Z][\w.\-]*$/.test(upiId)) throw new UserError("That UPI ID doesn't look right. It should look like name@okhdfcbank");
+  const gstin = t(s.gstin, 15).toUpperCase();
+  if (gstin && !/^[0-9A-Z]{15}$/.test(gstin)) throw new UserError("A GSTIN has 15 letters and numbers. Leave it empty if the shop has none");
   const clean: Settings = {
-    shopName: s.shopName.trim(),
-    address: s.address?.trim() ?? "",
-    phone: s.phone?.trim() ?? "",
-    billNote: s.billNote?.trim() ?? "",
+    shopName: t(s.shopName, 60),
+    address: t(s.address, 300),
+    phone: t(s.phone, 40),
+    billNote: t(s.billNote, 800),
     billPrefix: (s.billPrefix || "IQ").replace(/[^A-Za-z0-9]/g, "").toUpperCase().slice(0, 6) || "IQ",
+    billTitle: t(s.billTitle, 24) || "Bill",
+    email: t(s.email, 80),
+    gstin,
+    logo,
+    accent: (BILL_ACCENTS as readonly string[]).includes(s.accent) ? s.accent : BILL_ACCENTS[0],
+    thankYou: t(s.thankYou, 160),
+    showSalesman: s.showSalesman !== false,
+    showWarranty: s.showWarranty !== false,
+    showPaidTo: s.showPaidTo !== false,
+    upiId,
+    upiName: t(s.upiName, 60),
+    bankDetails: t(s.bankDetails, 300),
   };
   await q.query("insert into settings (key, value) values ('business', $1) on conflict (key) do update set value = excluded.value", [JSON.stringify(clean)]);
   const a = await log(q, u, "settings", "Updated shop settings");

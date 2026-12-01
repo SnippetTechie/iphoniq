@@ -257,12 +257,6 @@ export function PhoneFields({
         <Field label="Warranty until" hint="Optional">
           <Input type="date" value={v.warrantyUntil ?? ""} onChange={(e) => set("warrantyUntil", e.target.value || undefined)} />
         </Field>
-        <Field label="Kept at">
-          <Select value={v.location} onChange={(e) => set("location", e.target.value as PhoneInput["location"])}>
-            <option>Shop</option>
-            <option>Godown</option>
-          </Select>
-        </Field>
         {showCost && (
           <Field label="Buying price ₹">
             <Input inputMode="numeric" disabled={lockIdentity} value={v.cost || ""} onChange={(e) => set("cost", Number(e.target.value.replace(/\D/g, "")))} />

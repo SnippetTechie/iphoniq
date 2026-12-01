@@ -125,3 +125,13 @@ describe("search", () => {
     expect(searchPhones(list, "blue 15 pro").map((p) => p.id)).toEqual(["3"]);
   });
 });
+
+describe("UPI payment link on a bill", () => {
+  it("has the UPI ID, payee, amount and bill number; none without a UPI ID", async () => {
+    const { upiLink } = await import("@/lib/upi");
+    expect(upiLink({ upiId: "iphoniq@okhdfcbank", upiName: "iPhoniq Mobiles", shopName: "iPhoniq" }, 94100.4, "Invoice IQ-0037")).toBe(
+      "upi://pay?pa=iphoniq@okhdfcbank&pn=iPhoniq%20Mobiles&am=94100&cu=INR&tn=Invoice%20IQ-0037",
+    );
+    expect(upiLink({ upiId: "", upiName: "", shopName: "iPhoniq" }, 100, "x")).toBeNull();
+  });
+});

@@ -13,6 +13,46 @@ export function downloadSheet(filename: string, rows: Record<string, unknown>[],
   XLSX.writeFile(wb, filename);
 }
 
+const XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+/** Build an .xlsx file in memory: optional title line on top, then the header row and the rows. */
+export function sheetFile(filename: string, rows: Record<string, unknown>[], sheet = "Sheet1", title?: string): File {
+  const keys = Object.keys(rows[0] ?? {});
+  const head: unknown[][] = title ? [[title], []] : [];
+  const ws = XLSX.utils.aoa_to_sheet([...head, keys, ...rows.map((r) => keys.map((k) => r[k] ?? ""))]);
+  ws["!cols"] = keys.map((k) => ({ wch: Math.min(60, Math.max(8, k.length + 2, ...rows.slice(0, 200).map((r) => String(r[k] ?? "").length + 1))) }));
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, sheet.slice(0, 31));
+  const out = XLSX.write(wb, { type: "array", bookType: "xlsx" }) as ArrayBuffer;
+  return new File([out], filename, { type: XLSX_TYPE });
+}
+
+/** Save a file to the device's downloads. */
+export function saveFile(file: File) {
+  const url = URL.createObjectURL(file);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = file.name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
+/** Can this browser hand a file to WhatsApp & co. (phones mostly)? */
+export const canShareFiles = (file?: File) =>
+  typeof navigator !== "undefined" && typeof navigator.share === "function" && typeof navigator.canShare === "function" && navigator.canShare({ files: [file ?? new File([""], "x.xlsx", { type: XLSX_TYPE })] });
+
+/** Open the phone's share sheet with the file. Returns false if the person closed it. */
+export async function shareFile(file: File, text: string) {
+  try {
+    await navigator.share({ files: [file], title: file.name, text });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Every row of the first sheet as plain cells.
  * Raw values, so a 15-digit IMEI typed as a number stays exact instead of turning into "3.56789E+14".

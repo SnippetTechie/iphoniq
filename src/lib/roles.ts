@@ -12,7 +12,7 @@ export const PERMISSIONS = {
   suppliers: ["owner", "manager"],
   reports: ["owner", "manager"],
   belowCost: ["owner"], // sell under the buying price
-  accounts: ["owner"], // add / rename money accounts
+  accounts: ["owner", "manager"], // add / rename money accounts (only the owner sets opening balances)
   expenses: ["owner", "manager"],
   importStock: ["owner"],
   settings: ["owner"],

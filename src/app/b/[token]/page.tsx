@@ -31,8 +31,13 @@ export default async function PublicBill({ params }: PageProps<"/b/[token]">) {
   const payments: BuyerPayment[] = (
     await db.query<Record<string, unknown>>("select id, amount, mode, account_id, at from buyer_payments where sale_id=$1 order by at", [sale.id])
   ).map((p) => ({ id: String(p.id), saleId: sale.id, amount: Number(p.amount), mode: p.mode as BuyerPayment["mode"], accountId: p.account_id ? String(p.account_id) : undefined, at: new Date(String(p.at)).toISOString() }));
-  // account names only (shown as "paid to" on the bill)
-  const accounts = (await db.query<{ id: string; name: string }>("select id, name from accounts")).map((a) => ({ id: a.id, name: a.name }));
+  // names of the accounts this bill was paid into (shown as "paid to"), nothing else about them
+  const accounts = (
+    await db.query<{ id: string; name: string; holder: string | null }>(
+      "select id, name, holder from accounts where id in (select account_id from buyer_payments where sale_id=$1)",
+      [sale.id],
+    )
+  ).map((a) => ({ id: a.id, name: a.name, holder: a.holder ?? undefined }));
   const returns: ReturnRecord[] = (await db.query<Record<string, unknown>>("select id, phone_id, refund, at from returns where sale_id=$1", [sale.id])).map((r) => ({
     id: String(r.id),
     saleId: sale.id,

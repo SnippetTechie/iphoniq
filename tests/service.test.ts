@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import * as svc from "@/server/service";
-import { forRole, loadSnapshot } from "@/server/repo";
+import { DEFAULT_SETTINGS, forRole, loadSnapshot } from "@/server/repo";
 import { loadSampleData } from "@/server/seed-db";
 import { hashPin } from "@/server/pin";
 import { sellProblems } from "@/lib/data/rules";
@@ -333,8 +333,17 @@ describe("staff & settings", () => {
     await expect(db.tx((q) => svc.saveStaff(q, OWNER, { id: OWNER.id, name: "Owner", role: "manager", active: true }))).rejects.toThrow(/demote your own/);
   });
   it("bill prefix is cleaned up", async () => {
-    const res = await db.tx((q) => svc.saveSettings(q, OWNER, { shopName: "iPhoniq", address: "", phone: "", billNote: "", billPrefix: "iq-x 2" }));
+    const res = await db.tx((q) => svc.saveSettings(q, OWNER, { ...DEFAULT_SETTINGS, billPrefix: "iq-x 2" }));
     expect(res.settings!.billPrefix).toBe("IQX2");
+  });
+  it("bill settings: UPI ID, GSTIN, logo and colour are checked", async () => {
+    const save = (x: Partial<typeof DEFAULT_SETTINGS>) => db.tx((q) => svc.saveSettings(q, OWNER, { ...DEFAULT_SETTINGS, ...x }));
+    await expect(save({ upiId: "not a upi" })).rejects.toThrow(/UPI ID/);
+    await expect(save({ gstin: "123" })).rejects.toThrow(/GSTIN/);
+    await expect(save({ logo: "javascript:alert(1)" })).rejects.toThrow(/logo/);
+    await expect(save({ logo: "data:image/png;base64," + "A".repeat(300_001) })).rejects.toThrow(/too big/);
+    const ok = await save({ upiId: "iphoniq@okhdfcbank", gstin: "29abcde1234f1z5", accent: "red", billTitle: "Invoice", showPaidTo: false });
+    expect(ok.settings).toMatchObject({ upiId: "iphoniq@okhdfcbank", gstin: "29ABCDE1234F1Z5", accent: "#3d36d9", billTitle: "Invoice", showPaidTo: false });
   });
 });
 
@@ -498,5 +507,39 @@ describe("login PIN", () => {
     for (let i = 0; i < 5; i++) await svc.checkPin(db.q, STAFF.id, "0000", t);
     await db.tx((q) => svc.saveStaff(q, OWNER, { id: STAFF.id, name: STAFF.name, role: "staff", pin: "4321", active: true }));
     expect((await svc.checkPin(db.q, STAFF.id, "4321", t)).ok).toBe(true);
+  });
+});
+
+describe("paid-to accounts", () => {
+  it("a manager can add an account with a holder name; only the owner sets opening balances", async () => {
+    const m = await db.tx((q) => svc.saveAccount(q, MANAGER, { name: "GPay", kind: "upi", holder: "Rahul", opening: 50000, active: true }));
+    const acc = m.accounts!.find((a) => a.id === m.accountId)!;
+    expect(acc).toMatchObject({ name: "GPay", holder: "Rahul", kind: "upi", opening: 0 });
+    // the manager renaming it can't change the opening balance either
+    await db.tx((q) => svc.saveAccount(q, OWNER, { id: acc.id, name: "GPay", kind: "upi", holder: "Rahul", opening: 7000, active: true }));
+    const r = await db.tx((q) => svc.saveAccount(q, MANAGER, { id: acc.id, name: "GPay shop", kind: "upi", holder: "Rahul", opening: 1, active: true }));
+    expect(r.accounts!.find((a) => a.id === acc.id)).toMatchObject({ name: "GPay shop", opening: 7000 });
+  });
+
+  it("no two accounts with the same name and holder", async () => {
+    await db.tx((q) => svc.saveAccount(q, OWNER, { name: "PhonePe", kind: "upi", holder: "Imran", active: true }));
+    await expect(db.tx((q) => svc.saveAccount(q, OWNER, { name: "phonepe", kind: "upi", holder: "imran", active: true }))).rejects.toThrow(/already an account/);
+    // same name, different person is fine
+    const ok = await db.tx((q) => svc.saveAccount(q, OWNER, { name: "PhonePe", kind: "upi", holder: "Rahul", active: true }));
+    expect(ok.accountId).toBeTruthy();
+  });
+
+  it("a new account takes payments, and they show on the account", async () => {
+    const { accountId } = await db.tx((q) => svc.saveAccount(q, OWNER, { name: "HDFC current", kind: "bank", holder: "Owner", active: true }));
+    const { phones } = await buy();
+    const s = await sell(STAFF, { lines: [{ phoneId: phones![0].id, price: 65000 }], payments: [{ accountId, amount: 65000 }] });
+    expect(s.buyerPayments![0]).toMatchObject({ accountId, mode: "bank", amount: 65000 });
+  });
+
+  it("staff can't manage accounts; manager and owner can", async () => {
+    const { can } = await import("@/lib/roles");
+    expect(can("staff", "accounts")).toBe(false);
+    expect(can("manager", "accounts")).toBe(true);
+    expect(can("owner", "accounts")).toBe(true);
   });
 });

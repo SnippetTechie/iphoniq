@@ -6,7 +6,7 @@ import { ArrowDownLeft, ArrowUpRight, Pencil, Plus, Trash2, Wallet } from "lucid
 import { useStore } from "@/lib/data/store";
 import { can } from "@/lib/roles";
 import { accountBalances, ledger, monthStarts, soldLines, startOfMonth, sum, type LedgerRow } from "@/lib/data/selectors";
-import { ACCOUNT_KINDS, buyerLabel, EXPENSE_CATEGORIES, type Account, type AccountKind, type Expense } from "@/lib/data/types";
+import { ACCOUNT_KINDS, buyerLabel, EXPENSE_CATEGORIES, type Account, type Expense } from "@/lib/data/types";
 import { localDay, rupees, rupeesShort } from "@/lib/format";
 import { PageHeader, Panel } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,7 @@ import { Field, Input, Select } from "@/components/ui/fields";
 import { Sheet } from "@/components/ui/sheet";
 import { DataTable, TableTabs } from "@/components/ui/data-table";
 import { KIND_ICON } from "@/components/payment-split";
+import { AccountForm, accountLabel } from "@/components/account-form";
 import { cn } from "@/lib/utils";
 
 type Tab = "ledger" | "expenses";
@@ -72,7 +73,10 @@ export default function MoneyPage() {
   const maxM = Math.max(1, ...months.map((m) => Math.max(m.gross, m.exp)));
 
   const shown = rows.filter((r) => accountFilter === "all" || r.accountId === accountFilter);
-  const accName = (id: string) => accounts.find((a) => a.id === id)?.name ?? "—";
+  const accName = (id: string) => {
+    const a = accounts.find((x) => x.id === id);
+    return a ? accountLabel(a) : "—";
+  };
 
   return (
     <div className="space-y-6">
@@ -87,7 +91,7 @@ export default function MoneyPage() {
           <>
             {can(user.role, "accounts") && (
               <Button variant="outline" onClick={() => setEditAccount({ kind: "bank", active: true, opening: 0 })}>
-                <Plus /> Account
+                <Plus /> New account
               </Button>
             )}
             <Button onClick={() => setEditExpense({ category: EXPENSE_CATEGORIES[0], accountId: accounts.find((a) => a.active && a.kind === "cash")?.id ?? accounts[0]?.id })}>
@@ -97,7 +101,7 @@ export default function MoneyPage() {
         }
       />
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
         {balances.map(({ account: a, balance, inPeriod, outPeriod }) => {
           const Icon = KIND_ICON[a.kind];
           return (
@@ -107,16 +111,16 @@ export default function MoneyPage() {
                 setAccountFilter(accountFilter === a.id ? "all" : a.id);
                 setTab("ledger");
               }}
-              className={cn("card p-4 text-left transition", accountFilter === a.id ? "border-brand ring-2 ring-brand/15" : "hover:border-line", !a.active && "opacity-50")}
+              className={cn("card p-3.5 text-left transition sm:p-4", accountFilter === a.id ? "border-brand ring-2 ring-brand/15" : "hover:border-line", !a.active && "opacity-50")}
             >
               <div className="flex items-start justify-between gap-2">
-                <span className="flex items-center gap-2">
-                  <span className="grid size-8 place-items-center rounded-lg bg-brand-soft text-brand">
+                <span className="flex min-w-0 items-center gap-2">
+                  <span className="hidden size-8 shrink-0 place-items-center rounded-lg bg-brand-soft text-brand sm:grid">
                     <Icon className="size-4" />
                   </span>
-                  <span className="leading-tight">
-                    <span className="block text-[14px] font-semibold">{a.name}</span>
-                    <span className="block text-[12px] text-ink-3">
+                  <span className="min-w-0 leading-tight">
+                    <span className="block truncate text-[14px] font-semibold">{a.name}</span>
+                    <span className="block truncate text-[12px] text-ink-3">
                       {ACCOUNT_KINDS[a.kind]}
                       {a.holder ? ` · ${a.holder}` : ""}
                       {!a.active ? " · off" : ""}
@@ -132,14 +136,14 @@ export default function MoneyPage() {
                       e.stopPropagation();
                       setEditAccount(a);
                     }}
-                    className="grid size-7 place-items-center rounded-lg text-ink-3 hover:bg-mist hover:text-ink"
+                    className="grid size-7 shrink-0 place-items-center rounded-lg text-ink-3 hover:bg-mist hover:text-ink"
                   >
                     <Pencil className="size-3.5" />
                   </span>
                 )}
               </div>
-              <div className={cn("font-display mt-3 text-[24px] font-bold", balance < 0 && "text-st-scrap")}>{rupees(balance)}</div>
-              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12.5px]">
+              <div className={cn("font-display mt-2.5 truncate text-[19px] font-bold sm:mt-3 sm:text-[24px]", balance < 0 && "text-st-scrap")}>{rupees(balance)}</div>
+              <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11.5px] sm:gap-x-3 sm:text-[12.5px]">
                 <span className="inline-flex items-center gap-0.5 text-st-ready">
                   <ArrowDownLeft className="size-3.5" />
                   {rupeesShort(inPeriod)} in
@@ -148,7 +152,7 @@ export default function MoneyPage() {
                   <ArrowUpRight className="size-3.5" />
                   {rupeesShort(outPeriod)} out
                 </span>
-                <span className="text-ink-3">this month</span>
+                <span className="hidden text-ink-3 sm:inline">this month</span>
               </div>
             </button>
           );
@@ -220,11 +224,11 @@ export default function MoneyPage() {
           {tab === "ledger" ? (
             <>
               <div className="mb-3 flex flex-wrap gap-2">
-                <Select value={accountFilter} onChange={(e) => setAccountFilter(e.target.value)} className="w-56" aria-label="Account">
+                <Select value={accountFilter} onChange={(e) => setAccountFilter(e.target.value)} className="w-full sm:w-64" aria-label="Account">
                   <option value="all">All accounts</option>
                   {accounts.map((a) => (
                     <option key={a.id} value={a.id}>
-                      {a.name}
+                      {accountLabel(a)}
                     </option>
                   ))}
                 </Select>
@@ -354,9 +358,9 @@ function ExpenseForm({ value, onDone }: { value: Partial<Expense>; onDone: () =>
         </Field>
         <Field label="Paid from">
           <Select value={e.accountId} onChange={(x) => setE({ ...e, accountId: x.target.value })}>
-            {accounts.map((a) => (
+            {accounts.filter((a) => a.active || a.id === e.accountId).map((a) => (
               <option key={a.id} value={a.id}>
-                {a.name}
+                {accountLabel(a)}
               </option>
             ))}
           </Select>
@@ -400,54 +404,6 @@ function ExpenseForm({ value, onDone }: { value: Partial<Expense>; onDone: () =>
           </Button>
         )}
       </div>
-    </div>
-  );
-}
-
-function AccountForm({ value, onDone }: { value: Partial<Account>; onDone: () => void }) {
-  const save = useStore((s) => s.saveAccount);
-  const [a, setA] = useState({ name: value.name ?? "", kind: (value.kind ?? "bank") as AccountKind, holder: value.holder ?? "", opening: value.opening ? String(value.opening) : "", active: value.active ?? true });
-  return (
-    <div className="space-y-4 p-5 pt-14 sm:p-7 sm:pt-14">
-      <h2 className="font-display text-xl font-bold">{value.id ? `Edit ${value.name}` : "New account"}</h2>
-      <p className="text-[14px] text-ink-2">Each partner&apos;s bank or UPI can be its own account. Payments say which account the money went to.</p>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Name">
-          <Input value={a.name} onChange={(e) => setA({ ...a, name: e.target.value })} placeholder="e.g. HDFC current, Imran UPI" />
-        </Field>
-        <Field label="Type">
-          <Select value={a.kind} onChange={(e) => setA({ ...a, kind: e.target.value as AccountKind })}>
-            {(Object.keys(ACCOUNT_KINDS) as AccountKind[]).map((k) => (
-              <option key={k} value={k}>
-                {ACCOUNT_KINDS[k]}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="Whose (optional)">
-          <Input value={a.holder} onChange={(e) => setA({ ...a, holder: e.target.value })} placeholder="e.g. Owner, Partner" />
-        </Field>
-        <Field label="Opening balance ₹" hint="Money already in it on day one">
-          <Input inputMode="numeric" value={a.opening} onChange={(e) => setA({ ...a, opening: e.target.value.replace(/[^\d-]/g, "") })} />
-        </Field>
-      </div>
-      {value.id && (
-        <label className="flex items-center gap-2 text-[14.5px]">
-          <input type="checkbox" checked={a.active} onChange={(e) => setA({ ...a, active: e.target.checked })} className="size-4" />
-          In use (switch off to hide it from payments; its history stays)
-        </label>
-      )}
-      <Button
-        onClick={async () => {
-          const res = await save({ id: value.id, name: a.name, kind: a.kind, holder: a.holder, opening: Number(a.opening) || 0, active: a.active });
-          if (res.ok) {
-            toast.success("Saved");
-            onDone();
-          } else toast.error(res.error);
-        }}
-      >
-        Save
-      </Button>
     </div>
   );
 }

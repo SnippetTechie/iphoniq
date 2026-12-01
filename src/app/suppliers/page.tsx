@@ -5,7 +5,8 @@ import { toast } from "sonner";
 import { Pencil, Plus } from "lucide-react";
 import { useStore } from "@/lib/data/store";
 import { purchaseMoney, sum } from "@/lib/data/selectors";
-import { SUPPLIER_KINDS, type Purchase, type Supplier } from "@/lib/data/types";
+import { PAYMENT_MODES, SUPPLIER_KINDS, type Purchase, type Supplier } from "@/lib/data/types";
+import { accountLabel } from "@/components/account-form";
 import { PaymentSplit, draftTotal, toLines, useDefaultAccount, type DraftLine } from "@/components/payment-split";
 import { rupees, shortDate } from "@/lib/format";
 import { PageHeader } from "@/components/page-header";
@@ -172,6 +173,9 @@ function SupplierDetail({ supplier, onEdit }: { supplier: Supplier; onEdit: () =
 
 function PurchaseRow({ p, money }: { p: Purchase; money: ReturnType<typeof purchaseMoney> }) {
   const pay = useStore((s) => s.paySupplier);
+  const allPayments = useStore((s) => s.supplierPayments);
+  const accounts = useStore((s) => s.accounts);
+  const paid = useMemo(() => allPayments.filter((x) => x.purchaseId === p.id).sort((a, b) => Date.parse(a.at) - Date.parse(b.at)), [allPayments, p.id]);
   const bank = useDefaultAccount("bank");
   const [lines, setLines] = useState<DraftLine[]>([{ accountId: bank, amount: String(money.due) }]);
   const [paying, setPaying] = useState(false);
@@ -193,6 +197,22 @@ function PurchaseRow({ p, money }: { p: Purchase; money: ReturnType<typeof purch
           {money.due > 0 && <div className="text-[12px] font-semibold text-st-scrap">{rupees(money.due)} to pay</div>}
         </div>
       </div>
+      {paid.length > 0 && (
+        <ul className="mt-2.5 space-y-1 border-t border-dashed border-line pt-2.5 text-[13px]">
+          {paid.map((x) => {
+            const acc = accounts.find((a) => a.id === x.accountId);
+            return (
+              <li key={x.id} className="flex justify-between gap-3">
+                <span className="min-w-0 text-ink-2">
+                  {shortDate(x.at)} · paid from <b className="font-semibold text-ink">{acc ? accountLabel(acc) : PAYMENT_MODES[x.mode]}</b>
+                  {x.by ? <span className="text-ink-3"> · {x.by}</span> : null}
+                </span>
+                <span className="whitespace-nowrap font-semibold">{rupees(x.amount)}</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
       {money.due > 0 &&
         (paying ? (
           <div className="mt-3 rounded-xl bg-mist p-3">

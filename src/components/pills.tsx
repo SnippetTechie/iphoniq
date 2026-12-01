@@ -60,10 +60,10 @@ export function MoneyPill({ status, overdueDays, className }: { status: MoneySta
 }
 
 /** The IMEI with its last 5 digits picked out: what staff search by. */
-export function Imei({ imei, className }: { imei: string; className?: string }) {
+export function Imei({ imei, className, tail }: { imei: string; className?: string; /** only "…" and the last 5 digits, for tight rows */ tail?: boolean }) {
   return (
     <span className={cn("font-mono text-[13px] tracking-tight text-ink-3", className)}>
-      {imei.slice(0, -5)}
+      {tail ? "…" : imei.slice(0, -5)}
       <span className="rounded bg-tag-soft px-0.5 font-semibold text-ink">{imeiTail(imei)}</span>
     </span>
   );

@@ -74,6 +74,8 @@ html {
   background: var(--color-mist);
   color: var(--color-ink);
   -webkit-tap-highlight-color: transparent;
+  /* no double-tap zoom when staff tap buttons quickly (pinch-to-zoom still works) */
+  touch-action: manipulation;
 }
 
 body {
@@ -86,6 +88,14 @@ body {
 /* grid items may shrink to the screen; otherwise one long row widens the whole column on a phone */
 .grid > * {
   min-width: 0;
+}
+
+/* sideways chip rows: swipe, no grey scrollbar */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 .font-display {
