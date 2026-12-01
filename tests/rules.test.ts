@@ -91,6 +91,7 @@ describe("money", () => {
     at: new Date().toISOString(),
     total: 100000,
     token: "t",
+    reminders: 0,
     lines: [
       { phoneId: "a", price: 60000, imei: "1", description: "A" },
       { phoneId: "b", price: 40000, imei: "2", description: "B" },

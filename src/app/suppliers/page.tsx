@@ -5,11 +5,11 @@ import { toast } from "sonner";
 import { Pencil, Plus } from "lucide-react";
 import { useStore } from "@/lib/data/store";
 import { purchaseMoney, sum } from "@/lib/data/selectors";
-import { PAYMENT_MODES, SUPPLIER_KINDS, type PaymentMode, type Purchase, type Supplier } from "@/lib/data/types";
+import { SUPPLIER_KINDS, type Purchase, type Supplier } from "@/lib/data/types";
+import { PaymentSplit, draftTotal, toLines, useDefaultAccount, type DraftLine } from "@/components/payment-split";
 import { rupees, shortDate } from "@/lib/format";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
-import { Field, Input, Select } from "@/components/ui/fields";
 import { Sheet } from "@/components/ui/sheet";
 import { MoneyPill } from "@/components/pills";
 import { blankSupplier, SupplierFields, supplierProblem } from "@/components/supplier-fields";
@@ -172,9 +172,10 @@ function SupplierDetail({ supplier, onEdit }: { supplier: Supplier; onEdit: () =
 
 function PurchaseRow({ p, money }: { p: Purchase; money: ReturnType<typeof purchaseMoney> }) {
   const pay = useStore((s) => s.paySupplier);
-  const [amount, setAmount] = useState(String(money.due));
-  const [mode, setMode] = useState<PaymentMode>("bank");
+  const bank = useDefaultAccount("bank");
+  const [lines, setLines] = useState<DraftLine[]>([{ accountId: bank, amount: String(money.due) }]);
   const [paying, setPaying] = useState(false);
+  const amount = draftTotal(lines);
   return (
     <li className="rounded-xl border border-line px-4 py-3">
       <div className="flex items-center justify-between gap-3">
@@ -194,30 +195,21 @@ function PurchaseRow({ p, money }: { p: Purchase; money: ReturnType<typeof purch
       </div>
       {money.due > 0 &&
         (paying ? (
-          <div className="mt-3 grid grid-cols-[1fr_1fr_auto] items-end gap-2">
-            <Field label="Amount ₹">
-              <Input inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, ""))} />
-            </Field>
-            <Field label="How">
-              <Select value={mode} onChange={(e) => setMode(e.target.value as PaymentMode)}>
-                {(Object.keys(PAYMENT_MODES) as PaymentMode[]).map((m) => (
-                  <option key={m} value={m}>
-                    {PAYMENT_MODES[m]}
-                  </option>
-                ))}
-              </Select>
-            </Field>
+          <div className="mt-3 rounded-xl bg-mist p-3">
+            <p className="mb-2 text-[13px] font-semibold">Pay from</p>
+            <PaymentSplit value={lines} onChange={setLines} total={money.due} direction="out" />
             <Button
-              className="h-11"
+              className="mt-2 w-full"
+              disabled={!amount || amount > money.due}
               onClick={async () => {
-                const res = await pay({ purchaseId: p.id, amount: Number(amount), mode });
+                const res = await pay({ purchaseId: p.id, payments: toLines(lines) });
                 if (res.ok) {
-                  toast.success(`Paid ${rupees(Number(amount))}`);
+                  toast.success(`Paid ${rupees(amount)}`);
                   setPaying(false);
                 } else toast.error(res.error);
               }}
             >
-              Save
+              {amount > money.due ? "More than what's due" : `Save · paid ${rupees(amount)}`}
             </Button>
           </div>
         ) : (

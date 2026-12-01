@@ -52,7 +52,8 @@ Tick each one. If something feels wrong or slow, note the screen and what you di
 ### As staff (3333)
 - [ ] Only **Sell, Stock, Bills** in the menu. Typing `/` + `reports` or `suppliers` in the address bar shows "not part of your login".
 - [ ] Stock and phone panel show **no buying price and no supplier**; phone history says "Added to stock".
-- [ ] On Sell, the price box is **locked** (staff can't change prices).
+- [ ] On Sell, staff can change the price only **within the range** (lowest price → selling price). Going lower says "the lowest price for this phone is ₹X".
+- [ ] No **Money** page, no expenses, no account balances.
 - [ ] A pre-owned phone without the checks says "Can't sell yet".
 
 ### On a phone (not a laptop)
@@ -77,6 +78,19 @@ Need more? Any 15 digits that pass the check work. The app tells you when one do
 - [ ] Bring them in. **Stock → Needs details** lists the incomplete phones with what's missing. Selling one says "Details missing".
 - [ ] Open one → Edit → fill in part of it → Save: it saves, still "can't sell". Fill in the rest → it's sellable, and history says "all details filled in ✓".
 - [ ] The Dashboard shows one line "N phones need details" with a Fill in button.
+
+### Client review round (Dec 2026)
+- [ ] **Sell**: the keyboard doesn't pop up on a phone; brand chips filter the tiles; pick **Sold by** and **Shop warranty**.
+- [ ] **Split payment**: ₹20,000 Shop UPI + ₹30,000 Shop bank on a ₹56,000 phone → "₹6,000 pending". The bill shows each line as "UPI → Shop UPI", Total received and **Balance due ₹6,000**.
+- [ ] On that bill, **Receive payment** ₹6,000 → a third payment line appears and the bill says **Fully paid**. Add more than one payment on a dealer bill the same way.
+- [ ] **Send payment reminder** (bill, Bills → Money pending, Dashboard): opens WhatsApp with the amount; the count "reminded 1×" goes up.
+- [ ] **Return a phone from a B2B bill** that was only part paid: the refund box can't go above "can refund up to"; the bill strikes the phone through and shows Less returns / Net invoice value.
+- [ ] **Add stock**: supplier mobile is optional; split the payment across accounts; "Pay the rest within" goes up to 12 months.
+- [ ] **Money** (owner/manager): each account's balance and in/out this month; add an expense (salary, rent…) and see it in the ledger and the profit-after-expenses figure. Owner can add a partner account with an opening balance.
+- [ ] **Reports**: Month by month (12 months), Top buyers, Top salesmen, Best sellers with B2B · B2C.
+- [ ] **Dashboard**: 12-month chart, "to remind" and "warranty ending" alerts, top salesmen.
+- [ ] **Stock → Export Excel**: choose columns. "Shop sheet layout" exports in the import layout, so it can be edited and imported again. "Price list for dealers" has no buying price.
+- [ ] On a phone, no page is wider than the screen (no zooming out), and the search box looks clean.
 
 ### When testing is done
 Log in as owner → **Import Excel** → type START → this clears all test and sample data. Staff and PINs stay.

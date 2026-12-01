@@ -1,6 +1,8 @@
 import "server-only";
 import type { Q } from "./db";
 import type {
+  Account,
+  Expense,
   Activity,
   Buyer,
   BuyerPayment,
@@ -21,6 +23,8 @@ import { can } from "@/lib/roles";
 
 /** Everything the screens need. Loaded once, then kept fresh with patches. */
 export type Snapshot = {
+  accounts: Account[];
+  expenses: Expense[];
   phones: Phone[];
   purchases: Purchase[];
   suppliers: Supplier[];
@@ -67,6 +71,7 @@ function toPhone(r: Row, history: HistoryEvent[]): Phone {
     blacklistChecked: !!r.blacklist_checked,
     cost: Number(r.cost),
     price: Number(r.price),
+    minPrice: num(r.min_price),
     stage: r.stage as Phone["stage"],
     location: r.location as Phone["location"],
     saleId: str(r.sale_id),
@@ -128,6 +133,7 @@ const toPayment = <K extends "purchaseId" | "saleId">(key: K, col: string) => (r
     [key]: r[col] as string,
     amount: Number(r.amount),
     mode: r.mode,
+    accountId: str(r.account_id),
     at: iso(r.at)!,
     note: str(r.note),
     by: str(r.by_name),
@@ -149,6 +155,7 @@ const toReturn = (r: Row): ReturnRecord => ({
   phoneId: r.phone_id as string,
   reason: r.reason as string,
   refund: Number(r.refund),
+  accountId: str(r.account_id),
   at: iso(r.at)!,
   by: str(r.by_name),
 });
@@ -184,9 +191,31 @@ export async function salesByIds(q: Q, ids?: string[]): Promise<Sale[]> {
     token: r.token as string,
     note: str(r.note),
     by: str(r.by_name),
+    salesman: str(r.salesman),
+    warranty: str(r.warranty),
     overrideBy: str(r.override_by),
+    reminders: Number(r.reminders ?? 0),
+    lastRemindedAt: iso(r.last_reminded_at),
   }));
 }
+
+export const toAccount = (r: Row): Account => ({
+  id: r.id as string,
+  name: r.name as string,
+  kind: r.kind as Account["kind"],
+  holder: str(r.holder),
+  opening: Number(r.opening ?? 0),
+  active: !!r.active,
+});
+export const toExpense = (r: Row): Expense => ({
+  id: r.id as string,
+  at: iso(r.at)!,
+  category: r.category as string,
+  amount: Number(r.amount),
+  accountId: r.account_id as string,
+  note: str(r.note),
+  by: str(r.by_name),
+});
 
 export const one = {
   supplier: async (q: Q, id: string) => (await q.query<Row>("select * from suppliers where id=$1", [id])).map(toSupplier),
@@ -198,7 +227,10 @@ export const one = {
     (await q.query<Row>("select * from buyer_payments where id=$1", [id])).map(toPayment("saleId", "sale_id")) as BuyerPayment[],
   ret: async (q: Q, id: string) => (await q.query<Row>("select * from returns where id=$1", [id])).map(toReturn),
   activity: async (q: Q, id: string) => (await q.query<Row>("select * from activity where id=$1", [id])).map(toActivity),
+  expense: async (q: Q, id: string) => (await q.query<Row>("select * from expenses where id=$1", [id])).map(toExpense),
 };
+
+export const accountsList = async (q: Q) => (await q.query<Row>("select * from accounts order by created_at, name")).map(toAccount);
 
 export async function staffList(q: Q): Promise<Staff[]> {
   return (
@@ -227,6 +259,7 @@ export async function getDataMode(q: Q): Promise<DataMode> {
 export async function loadSnapshot(q: Q): Promise<Snapshot> {
   const settings = await getSettings(q);
   const dataMode = await getDataMode(q);
+  const [accounts, expenses] = [accountsList(q), q.query<Row>("select * from expenses order by at desc")];
   const [pRows, hist, purchases, suppliers, sp, buyers, sales, bp, returns, activity, staff] = await Promise.all([
     q.query<Row>("select * from phones"),
     historyFor(q),
@@ -241,6 +274,8 @@ export async function loadSnapshot(q: Q): Promise<Snapshot> {
     staffList(q),
   ]);
   return {
+    accounts: await accounts,
+    expenses: (await expenses).map(toExpense),
     phones: pRows.map((r) => toPhone(r, hist.get(r.id as string) ?? [])),
     purchases: purchases.map(toPurchase),
     suppliers: suppliers.map(toSupplier),
@@ -273,5 +308,8 @@ export function forRole<T extends Partial<Snapshot>>(data: T, role: Role): T {
   delete out.suppliers;
   delete out.supplierPayments;
   delete out.activity;
+  delete out.expenses;
+  // staff pick an account when taking a payment, but don't see balances
+  if (out.accounts) out.accounts = out.accounts.map((a) => ({ ...a, opening: 0 }));
   return out;
 }

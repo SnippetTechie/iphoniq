@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Building2, MessageCircle, Search, Share2, UserRound } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { BellRing, Building2, MessageCircle, Search, Share2, UserRound } from "lucide-react";
 import { useStore } from "@/lib/data/store";
 import { useUI } from "@/lib/ui-store";
 import { saleMoney, startOfDay, sum } from "@/lib/data/selectors";
@@ -11,7 +12,8 @@ import { PageHeader } from "@/components/page-header";
 import { Input } from "@/components/ui/fields";
 import { MoneyPill } from "@/components/pills";
 import { DataTable, TableTabs } from "@/components/ui/data-table";
-import { shareBill, shareOnWhatsApp } from "@/components/bill-view";
+import { shareBill, shareOnWhatsApp, useSendReminder } from "@/components/bill-view";
+import { can } from "@/lib/roles";
 
 type Tab = "day" | "pending" | "all";
 
@@ -21,8 +23,11 @@ export default function BillsPage() {
   const payments = useStore((s) => s.buyerPayments);
   const returns = useStore((s) => s.returns);
   const settings = useStore((s) => s.settings);
+  const user = useStore((s) => s.user)!;
+  const sendReminder = useSendReminder();
+  const params = useSearchParams();
   const openBill = useUI((s) => s.openBill);
-  const [tab, setTab] = useState<Tab>("day");
+  const [tab, setTab] = useState<Tab>(() => (params.get("tab") === "pending" ? "pending" : params.get("tab") === "all" ? "all" : "day"));
   const [day, setDay] = useState(() => localDay());
   const [q, setQ] = useState("");
 
@@ -127,7 +132,21 @@ export default function BillsPage() {
               </div>
             ),
           },
-          { key: "status", header: "Payment", sort: (x) => x.m.due, cell: (x) => <MoneyPill status={x.m.status} /> },
+          {
+            key: "status",
+            header: "Payment",
+            sort: (x) => x.m.due,
+            cell: (x) => (
+              <div className="leading-tight">
+                <MoneyPill status={x.m.status} />
+                {x.m.due > 0 && x.s.reminders > 0 && (
+                  <div className="mt-1 text-[11.5px] text-ink-3">
+                    {x.s.reminders} reminder{x.s.reminders === 1 ? "" : "s"} · last {new Date(x.s.lastRemindedAt!).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}
+                  </div>
+                )}
+              </div>
+            ),
+          },
           {
             key: "amount",
             header: "Amount",
@@ -146,6 +165,19 @@ export default function BillsPage() {
             align: "right",
             cell: (x) => (
               <span className="inline-flex gap-1.5">
+                {x.m.due > 0 && can(user.role, "payments") && (
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void sendReminder(x.s, buyerOf.get(x.s.buyerId), x.m.due);
+                    }}
+                    className="inline-grid size-9 place-items-center rounded-xl bg-st-booked-bg text-st-booked transition hover:brightness-95"
+                    aria-label="Send payment reminder"
+                    title={`Send payment reminder (${x.s.reminders} sent)`}
+                  >
+                    <BellRing className="size-[18px]" />
+                  </button>
+                )}
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
@@ -188,6 +220,18 @@ export default function BillsPage() {
               {x.m.due > 0 && <div className="text-[12px] font-semibold text-st-scrap">{rupees(x.m.due)} due</div>}
             </div>
             <span className="flex flex-col gap-1.5">
+              {x.m.due > 0 && can(user.role, "payments") && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void sendReminder(x.s, buyerOf.get(x.s.buyerId), x.m.due);
+                  }}
+                  className="grid size-9 place-items-center rounded-xl bg-st-booked-bg text-st-booked"
+                  aria-label="Send payment reminder"
+                >
+                  <BellRing className="size-[18px]" />
+                </button>
+              )}
               <button
                 onClick={(e) => {
                   e.stopPropagation();

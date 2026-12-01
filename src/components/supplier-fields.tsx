@@ -7,10 +7,15 @@ import type { SupplierInput } from "@/server/service";
 
 export const blankSupplier = (kind: SupplierKind = "dealer"): SupplierInput => ({ name: "", kind, contactPerson: "", phone: "", city: "", idType: "", idNumber: "" });
 
+/** Credit terms with a supplier: days, or months up to a year. */
+export const DUE_TERMS = [
+  ...[3, 7, 15, 30, 45].map((d) => ({ days: d, label: `${d} days` })),
+  ...[2, 3, 4, 6, 9, 12].map((m) => ({ days: m * 30, label: `${m} months` })),
+];
+
 export function supplierProblem(s: SupplierInput) {
   if (!s.name.trim()) return s.kind === "walk_in" ? "Seller's name is missing" : "Supplier name is missing";
   if (s.kind === "walk_in") {
-    if ((s.phone ?? "").replace(/\D/g, "").length < 10) return "Seller's mobile number is missing";
     if (!s.idType || !s.idNumber?.trim()) return "Record the seller's ID (needed for the police register)";
   }
   return null;
@@ -35,7 +40,7 @@ export function SupplierFields({ value: s, onChange }: { value: SupplierInput; o
             <Input value={s.contactPerson ?? ""} onChange={(e) => onChange({ ...s, contactPerson: e.target.value })} />
           </Field>
         )}
-        <Field label="Mobile">
+        <Field label="Mobile (optional)">
           <Input inputMode="tel" value={s.phone ?? ""} onChange={(e) => onChange({ ...s, phone: e.target.value.replace(/[^\d+ ]/g, "") })} />
         </Field>
         <Field label="City / area">

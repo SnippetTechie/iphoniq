@@ -8,7 +8,7 @@ import { useUI } from "@/lib/ui-store";
 import { can } from "@/lib/roles";
 import { Sheet } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
-import { Field, Input, Textarea } from "@/components/ui/fields";
+import { Field, Input, Select, Textarea } from "@/components/ui/fields";
 import { GradeBadge, StatusPill } from "@/components/pills";
 import { PhoneFields, Problems } from "@/components/phone-form";
 import { phoneFacts } from "@/components/phone-row";
@@ -16,7 +16,7 @@ import { ageMonths, phoneIssues, sellProblems, type PhoneInput } from "@/lib/dat
 import { buyerLabel, CONDITIONS, phoneTitle, STATUS, SUPPLIER_KINDS, type Phone } from "@/lib/data/types";
 import { prettyImei, imeiTail } from "@/lib/imei";
 import { dateTime, rupees, shortDate } from "@/lib/format";
-import { daysInStock } from "@/lib/data/selectors";
+import { daysInStock, maxRefundFor, saleMoney } from "@/lib/data/selectors";
 import { cn } from "@/lib/utils";
 
 export function PhoneSheet() {
@@ -51,6 +51,7 @@ const toInput = (p: Phone): PhoneInput => ({
   blacklistChecked: p.blacklistChecked,
   cost: p.cost,
   price: p.price,
+  minPrice: p.minPrice,
   location: p.location,
 });
 
@@ -247,24 +248,58 @@ function EditPhone({ phone, onDone, showCost }: { phone: Phone; onDone: () => vo
 
 function ReturnPhone({ phone, onDone }: { phone: Phone; onDone: () => void }) {
   const recordReturn = useStore((s) => s.recordReturn);
+  const sales = useStore((s) => s.sales);
+  const payments = useStore((s) => s.buyerPayments);
+  const returns = useStore((s) => s.returns);
+  const accounts = useStore((s) => s.accounts).filter((a) => a.active);
+  const sale = sales.find((s) => s.id === phone.saleId);
+  const money = sale ? saleMoney(sale, payments, returns) : undefined;
+  // only what was overpaid once this phone is off the bill can be refunded (a B2B bill on credit may owe nothing back)
+  const most = maxRefundFor(phone, sales, payments, returns);
   const [reason, setReason] = useState("");
-  const [refund, setRefund] = useState(String(phone.soldPrice ?? ""));
+  const [refund, setRefund] = useState(String(most));
+  const [accountId, setAccountId] = useState((accounts.find((a) => a.kind === "cash") ?? accounts[0])?.id ?? "");
   const [busy, setBusy] = useState(false);
+  const r = Number(refund) || 0;
   return (
     <div className="mt-5 space-y-4">
-      <p className="text-[14.5px] text-ink-2">The phone goes back into stock. The refund is taken off what the buyer paid on that bill.</p>
+      <p className="text-[14.5px] text-ink-2">The phone goes back into stock and comes off bill {sale?.code}. The bill shows it struck through.</p>
+      {money && (
+        <div className="rounded-xl bg-mist px-4 py-3 text-[13.5px]">
+          <div className="flex justify-between"><span className="text-ink-2">Bill now</span><b>{rupees(money.value)}</b></div>
+          <div className="flex justify-between"><span className="text-ink-2">After this return</span><b>{rupees(money.value - (phone.soldPrice ?? 0))}</b></div>
+          <div className="flex justify-between"><span className="text-ink-2">Buyer has paid</span><b>{rupees(money.paid)}</b></div>
+          <div className="mt-1 flex justify-between border-t border-line pt-1 font-semibold">
+            <span>{most > 0 ? "Can refund up to" : "Nothing to refund"}</span>
+            <span>{most > 0 ? rupees(most) : `still owes ${rupees(Math.max(0, money.value - (phone.soldPrice ?? 0) - money.paid))}`}</span>
+          </div>
+        </div>
+      )}
       <Field label="Why is it coming back?">
         <Textarea value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Face ID not working" />
       </Field>
-      <Field label="Refund ₹" hint={`Sold for ${rupees(phone.soldPrice ?? 0)}. Enter 0 if nothing was paid back.`}>
-        <Input inputMode="numeric" value={refund} onChange={(e) => setRefund(e.target.value.replace(/\D/g, ""))} />
-      </Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Refund ₹" hint={r > most ? `At most ${rupees(most)}` : undefined}>
+          <Input inputMode="numeric" value={refund} onChange={(e) => setRefund(e.target.value.replace(/\D/g, ""))} disabled={most === 0} />
+        </Field>
+        {r > 0 && (
+          <Field label="Paid back from">
+            <Select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
+      </div>
       <div className="flex gap-2">
         <Button
-          disabled={busy || !reason.trim()}
+          disabled={busy || !reason.trim() || r > most}
           onClick={async () => {
             setBusy(true);
-            const res = await recordReturn({ phoneId: phone.id, reason, refund: Number(refund) || 0 });
+            const res = await recordReturn({ phoneId: phone.id, reason, refund: r, accountId: r > 0 ? accountId : undefined });
             setBusy(false);
             if (res.ok) {
               toast.success("Return recorded. The phone is back in stock");

@@ -8,7 +8,7 @@ import { loadSampleData } from "./seed-db";
 import { verifyPin } from "./pin";
 import type { Permission } from "@/lib/roles";
 import type { PhoneInput } from "@/lib/data/rules";
-import type { PaymentMode, Role, Settings, Staff } from "@/lib/data/types";
+import type { AccountKind, PaymentLine, PaymentMode, Role, Settings, Staff } from "@/lib/data/types";
 
 /**
  * The only door into the database from the browser.
@@ -17,7 +17,7 @@ import type { PaymentMode, Role, Settings, Staff } from "@/lib/data/types";
 
 export type Result<X = object> = ({ ok: true; patch: Patch } & X) | { ok: false; error: string };
 
-const PATCH_KEYS = ["phones", "purchases", "suppliers", "supplierPayments", "buyers", "sales", "buyerPayments", "returns", "activity", "staff", "settings", "dataMode"] as const;
+const PATCH_KEYS = ["accounts", "expenses", "phones", "purchases", "suppliers", "supplierPayments", "buyers", "sales", "buyerPayments", "returns", "activity", "staff", "settings", "dataMode"] as const;
 
 async function run<X extends object>(permission: Permission, fn: (q: Q, user: Staff) => Promise<Patch & X>): Promise<Result<X>> {
   try {
@@ -89,7 +89,7 @@ export async function sell(input: svc.SellInput) {
   return run("sell", (q, u) => svc.sell(q, u, input));
 }
 
-export async function recordReturn(input: { phoneId: string; reason: string; refund: number }) {
+export async function recordReturn(input: { phoneId: string; reason: string; refund: number; accountId?: string }) {
   return run("returns", (q, u) => svc.recordReturn(q, u, input));
 }
 
@@ -99,16 +99,34 @@ export async function saveBuyer(input: svc.BuyerInput) {
 
 /* ---- money ---- */
 
-export async function recordBuyerPayment(input: { saleId: string; amount: number; mode: PaymentMode; note?: string }) {
+export async function recordBuyerPayment(input: { saleId: string; payments?: PaymentLine[]; amount?: number; mode?: PaymentMode; note?: string }) {
   return run("payments", (q, u) => svc.recordBuyerPayment(q, u, input));
 }
 
-export async function paySupplier(input: { purchaseId: string; amount: number; mode: PaymentMode; note?: string }) {
+export async function paySupplier(input: { purchaseId: string; payments?: PaymentLine[]; amount?: number; mode?: PaymentMode; note?: string }) {
   return run("suppliers", (q, u) => svc.paySupplier(q, u, input));
 }
 
 export async function saveSupplier(input: svc.SupplierInput) {
   return run("suppliers", (q, u) => svc.saveSupplier(q, u, input));
+}
+
+export async function remindSale(input: { saleId: string }) {
+  return run("payments", (q, u) => svc.remindSale(q, u, input));
+}
+
+/* ---- accounts & expenses ---- */
+
+export async function saveAccount(input: { id?: string; name: string; kind: AccountKind; holder?: string; opening?: number; active: boolean }) {
+  return run("accounts", (q, u) => svc.saveAccount(q, u, input));
+}
+
+export async function saveExpense(input: { id?: string; at?: string; category: string; amount: number; accountId: string; note?: string }) {
+  return run("expenses", (q, u) => svc.saveExpense(q, u, input));
+}
+
+export async function deleteExpense(input: { id: string }) {
+  return run("expenses", (q, u) => svc.deleteExpense(q, u, input));
 }
 
 /* ---- owner ---- */

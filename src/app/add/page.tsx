@@ -12,7 +12,9 @@ import { BLANK_PHONE, Choice, PhoneFields, Problems } from "@/components/phone-f
 import { blankSupplier, SupplierFields, supplierProblem } from "@/components/supplier-fields";
 import { Imei, StatusPill, GradeBadge } from "@/components/pills";
 import { phoneProblems, normalisePhone, type PhoneInput } from "@/lib/data/rules";
-import { PAYMENT_MODES, phoneTitle, SUPPLIER_KINDS, type PaymentMode } from "@/lib/data/types";
+import { phoneTitle, SUPPLIER_KINDS } from "@/lib/data/types";
+import { PaymentSplit, draftTotal, toLines, useDefaultAccount, type DraftLine } from "@/components/payment-split";
+import { DUE_TERMS } from "@/components/supplier-fields";
 import type { SupplierInput } from "@/server/service";
 import { localDay, rupees } from "@/lib/format";
 import { can } from "@/lib/roles";
@@ -29,8 +31,8 @@ export default function AddStockPage() {
   const [billNo, setBillNo] = useState("");
   const [date, setDate] = useState(localDay());
   const [dueDays, setDueDays] = useState("0");
-  const [paid, setPaid] = useState<string | null>(null);
-  const [payMode, setPayMode] = useState<PaymentMode>("cash");
+  const [pay, setPay] = useState<DraftLine[] | null>(null); // null = "all of it, from the default account"
+  const bank = useDefaultAccount("bank");
   const [draft, setDraft] = useState<PhoneInput>(BLANK_PHONE);
   const [list, setList] = useState<PhoneInput[]>([]);
   const [busy, setBusy] = useState(false);
@@ -47,7 +49,8 @@ export default function AddStockPage() {
     return out;
   }, [draft, known, list]);
   const total = list.reduce((s, p) => s + p.cost, 0);
-  const paidNow = paid === null ? total : Number(paid) || 0;
+  const payLines = pay ?? [{ accountId: bank, amount: total ? String(total) : "" }];
+  const paidNow = draftTotal(payLines);
   const supProblem = mode === "new" ? supplierProblem(fresh) : supplierId ? null : "Pick the supplier";
 
   function addToList() {
@@ -66,8 +69,7 @@ export default function AddStockPage() {
       billNo,
       date: new Date(date + "T" + new Date().toTimeString().slice(0, 8)).toISOString(),
       dueDays: Number(dueDays) || 0,
-      paidNow,
-      paidMode: payMode,
+      payments: toLines(payLines),
       phones: list,
     });
     setBusy(false);
@@ -75,7 +77,7 @@ export default function AddStockPage() {
     toast.success(`${list.length} phone${list.length === 1 ? "" : "s"} added (${res.purchaseCode})`);
     setList([]);
     setBillNo("");
-    setPaid(null);
+    setPay(null);
     setDraft(BLANK_PHONE);
   }
 
@@ -183,25 +185,17 @@ export default function AddStockPage() {
               <Field label="Date">
                 <Input type="date" value={date} max={localDay()} onChange={(e) => setDate(e.target.value)} />
               </Field>
-              <Field label="Paid now ₹" hint={total - paidNow > 0 ? `${rupees(total - paidNow)} pending to supplier` : undefined}>
-                <Input inputMode="numeric" value={paid ?? String(total)} onChange={(e) => setPaid(e.target.value.replace(/\D/g, ""))} />
-              </Field>
-              <Field label="How">
-                <Select value={payMode} onChange={(e) => setPayMode(e.target.value as PaymentMode)}>
-                  {(Object.keys(PAYMENT_MODES) as PaymentMode[]).map((m) => (
-                    <option key={m} value={m}>
-                      {PAYMENT_MODES[m]}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
+              <div className="col-span-2">
+                <p className="mb-1.5 text-sm font-semibold">Paid now · from</p>
+                <PaymentSplit value={payLines} onChange={setPay} total={total} direction="out" />
+              </div>
               {total - paidNow > 0 && (
-                <Field label="Pay the rest within" className="col-span-2">
+                <Field label="Pay the rest within" className="col-span-2" hint="Up to 12 months. Shows as late on the dashboard after this.">
                   <Select value={dueDays} onChange={(e) => setDueDays(e.target.value)}>
                     <option value="0">No due date</option>
-                    {[3, 7, 15, 30, 45].map((d) => (
-                      <option key={d} value={d}>
-                        {d} days
+                    {DUE_TERMS.map((t) => (
+                      <option key={t.days} value={t.days}>
+                        {t.label}
                       </option>
                     ))}
                   </Select>

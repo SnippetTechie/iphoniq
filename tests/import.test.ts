@@ -214,3 +214,15 @@ describe("reading loose values", () => {
     expect(parseStorage("8/128")).toEqual({ ram: 8, storage: 128 });
   });
 });
+
+describe("export → edit in Excel → import again", () => {
+  it("the shop sheet layout export reads back as the same phones", () => {
+    const headers = ["Sl.no", "Date", "Brand", "Model", "Variant", "Colour", "Imei", "BH", "Buying price", "Selling price", "Status", "Age of device", "Remarks", "Grade", "Condition remarks", "Supplier", "Lowest price"];
+    const row: Cell[] = [1, "29 Nov 26", "Apple", "iPhone 15", 128, "Blue", "356938035643809", 86, 41000, 45500, "Pre-owned", "10 months", "Box + accessories", "A", "Light scratch on back, screen clean", "SP Road Market", 44000];
+    const m = guessMapping(headers, [row]);
+    const [r] = parseRows([row], m, 2);
+    expect(r.hard).toEqual([]);
+    expect(r.missing).toEqual([]);
+    expect(r.data).toMatchObject({ imei1: "356938035643809", storage: 128, contents: "full_kit", grade: "A", battery: 86, cost: 41000, price: 45500, minPrice: 44000, supplierName: "SP Road Market", date: "2026-11-29" });
+  });
+});

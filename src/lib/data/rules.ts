@@ -23,6 +23,8 @@ export type PhoneInput = {
   blacklistChecked: boolean;
   cost: number;
   price: number;
+  /** lowest staff may bargain down to; empty = no bargaining (staff sell at the selling price) */
+  minPrice?: number;
   location: Phone["location"];
 };
 
@@ -38,6 +40,7 @@ export function normalisePhone(p: PhoneInput): PhoneInput {
     conditionNote: p.conditionNote?.trim() || undefined,
     cost: Math.round(Number(p.cost) || 0),
     price: Math.round(Number(p.price) || 0),
+    minPrice: p.minPrice ? Math.round(Number(p.minPrice)) : undefined,
     storage: Math.round(Number(p.storage) || 0),
     ram: p.ram ? Math.round(Number(p.ram)) : undefined,
     battery: p.battery ? Math.round(Number(p.battery)) : undefined,
@@ -74,6 +77,8 @@ export function phoneIssues(raw: PhoneInput) {
   if (!p.model) hard.push("Model is missing");
   if (!STATUS[p.status]) hard.push("Pick the phone's status");
   if (p.cost < 0 || p.price < 0) hard.push("Prices can't be negative");
+  if (p.minPrice !== undefined && p.price > 0 && p.minPrice > p.price) hard.push("Lowest price can't be above the selling price");
+  if (p.minPrice !== undefined && p.cost > 0 && p.minPrice < p.cost) hard.push("Lowest price can't be below the buying price");
 
   if (!p.brand) need("Brand is missing", "brand");
   if (!p.colour) need("Colour is missing", "colour");

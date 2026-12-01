@@ -1,15 +1,17 @@
 import "server-only";
 import { randomBytes } from "node:crypto";
 import type { Q } from "./db";
-import { one, phonesByIds, salesByIds, staffList, getSettings, type Patch } from "./repo";
+import { accountsList, one, phonesByIds, salesByIds, staffList, getSettings, type Patch } from "./repo";
 import { hashPin } from "./pin";
 import { TABLES_IN_DELETE_ORDER } from "./schema";
 import { normalisePhone, phoneIssues, sellProblems, type PhoneInput } from "@/lib/data/rules";
 import {
   buyerLabel,
   phoneTitle,
+  type AccountKind,
   type Activity,
   type BuyerKind,
+  type PaymentLine,
   type PaymentMode,
   type Role,
   type Settings,
@@ -50,6 +52,88 @@ async function activityPatch(q: Q, ids: string[]) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Money accounts                                                      */
+/* ------------------------------------------------------------------ */
+
+/** The shop always has somewhere to put money. Created on first start; the owner renames them or adds partners'. */
+export async function ensureAccounts(q: Q) {
+  const n = await q.query<{ n: number }>("select count(*)::int as n from accounts");
+  if (Number(n[0].n) > 0) return;
+  for (const [id, name, kind] of [
+    ["acc-cash", "Cash counter", "cash"],
+    ["acc-bank", "Shop bank", "bank"],
+    ["acc-upi", "Shop UPI", "upi"],
+  ])
+    await q.query("insert into accounts (id, name, kind) values ($1,$2,$3) on conflict (id) do nothing", [id, name, kind]);
+}
+
+const kindForMode = (m?: PaymentMode): AccountKind => (m === "upi" ? "upi" : m === "bank" || m === "card" ? "bank" : "cash");
+
+/**
+ * Payment lines -> rows to save. Each line names an account; the payment mode follows the account (cash/bank/UPI).
+ * Older callers send one amount + mode: that goes to the first account of that kind.
+ */
+async function moneyLines(q: Q, lines: PaymentLine[] | undefined, legacy?: { amount?: number; mode?: PaymentMode }) {
+  const accounts = await accountsList(q);
+  const active = accounts.filter((a) => a.active);
+  const list =
+    lines ??
+    (Math.round(Number(legacy?.amount) || 0) > 0
+      ? [{ accountId: (active.find((a) => a.kind === kindForMode(legacy?.mode)) ?? active[0])?.id ?? "", amount: Number(legacy!.amount) }]
+      : []);
+  const out: { accountId: string; amount: number; mode: PaymentMode; name: string }[] = [];
+  for (const l of list) {
+    const amount = Math.round(Number(l.amount) || 0);
+    if (amount === 0) continue;
+    if (amount < 0) throw new UserError("Payment amounts can't be negative");
+    const acc = accounts.find((a) => a.id === l.accountId);
+    if (!acc) throw new UserError("Pick which account the money went to");
+    if (!acc.active) throw new UserError(`${acc.name} is switched off. Pick another account`);
+    out.push({ accountId: acc.id, amount, mode: legacy?.mode === "card" && acc.kind === "bank" ? "card" : acc.kind, name: acc.name });
+  }
+  return out;
+}
+const sumOf = (xs: { amount: number }[]) => xs.reduce((s, x) => s + x.amount, 0);
+
+export async function saveAccount(q: Q, u: User, a: { id?: string; name: string; kind: AccountKind; holder?: string; opening?: number; active: boolean }): Promise<Patch> {
+  if (!a.name?.trim()) throw new UserError("Account name is missing");
+  if (!["cash", "bank", "upi"].includes(a.kind)) throw new UserError("Pick cash, bank or UPI");
+  const vals = [a.name.trim(), a.kind, a.holder?.trim() || null, Math.round(Number(a.opening) || 0), a.active];
+  if (a.id) {
+    const r = await q.query("update accounts set name=$2, kind=$3, holder=$4, opening=$5, active=$6 where id=$1 returning id", [a.id, ...vals]);
+    if (!r.length) throw new UserError("That account no longer exists");
+  } else await q.query("insert into accounts (id, name, kind, holder, opening, active) values ($1,$2,$3,$4,$5,$6)", [newId("acc"), ...vals]);
+  const left = await q.query("select 1 from accounts where active");
+  if (!left.length) throw new UserError("Keep at least one account switched on");
+  const l = await log(q, u, "account", `${a.id ? "Updated" : "Added"} account ${a.name.trim()}`);
+  return { accounts: await accountsList(q), activity: await activityPatch(q, [l]) };
+}
+
+export async function saveExpense(q: Q, u: User, e: { id?: string; at?: string; category: string; amount: number; accountId: string; note?: string }): Promise<Patch> {
+  const amount = Math.round(Number(e.amount) || 0);
+  if (!(amount > 0)) throw new UserError("Enter the amount");
+  if (!e.category?.trim()) throw new UserError("Pick what it was for");
+  const [line] = await moneyLines(q, [{ accountId: e.accountId, amount }]);
+  const at = e.at ? new Date(e.at).toISOString() : now();
+  const id = e.id ?? newId("ex");
+  if (e.id) {
+    const r = await q.query("update expenses set at=$2, category=$3, amount=$4, account_id=$5, note=$6 where id=$1 returning id", [id, at, e.category.trim(), amount, line.accountId, e.note?.trim() || null]);
+    if (!r.length) throw new UserError("That expense no longer exists");
+  } else
+    await q.query("insert into expenses (id, at, category, amount, account_id, note, by_name) values ($1,$2,$3,$4,$5,$6,$7)", [id, at, e.category.trim(), amount, line.accountId, e.note?.trim() || null, u.name]);
+  const l = await log(q, u, "expense", `${e.id ? "Changed" : "Spent"} ${rupees(amount)} on ${e.category.trim()} from ${line.name}`);
+  return { expenses: await one.expense(q, id), activity: await activityPatch(q, [l]) };
+}
+
+export async function deleteExpense(q: Q, u: User, input: { id: string }): Promise<Patch & { deletedExpense: string }> {
+  const [e] = await one.expense(q, input.id);
+  if (!e) throw new UserError("That expense no longer exists");
+  await q.query("delete from expenses where id=$1", [e.id]);
+  const l = await log(q, u, "expense", `Removed expense ${rupees(e.amount)} (${e.category})`);
+  return { deletedExpense: e.id, activity: await activityPatch(q, [l]) };
+}
+
+/* ------------------------------------------------------------------ */
 /* Suppliers & buyers                                                  */
 /* ------------------------------------------------------------------ */
 
@@ -69,7 +153,6 @@ function checkSupplier(s: SupplierInput) {
   if (!s.name?.trim()) throw new UserError("Supplier name is missing");
   if (!["dealer", "market", "walk_in"].includes(s.kind)) throw new UserError("Pick the supplier type");
   if (s.kind === "walk_in") {
-    if (!s.phone?.trim()) throw new UserError("For a walk-in seller, the mobile number is required");
     if (!s.idType || !s.idNumber?.trim()) throw new UserError("For a walk-in seller, record an ID (Aadhaar, PAN, DL…) for the police register");
   }
 }
@@ -149,6 +232,8 @@ export type PurchaseInput = {
   dueDays?: number;
   paidNow?: number;
   paidMode?: PaymentMode;
+  /** paid to the supplier now, split across accounts */
+  payments?: PaymentLine[];
   note?: string;
   phones: PhoneInput[];
 };
@@ -181,6 +266,7 @@ export async function addPurchase(
   const total = phones.reduce((s, p) => s + p.cost, 0);
   const pid = newId("pu");
   const code = await nextCode(q, "purchases", "P");
+  if (input.dueDays && (input.dueDays < 0 || input.dueDays > 366)) throw new UserError("Pay-within can be at most 12 months");
   const due = input.dueDays ? new Date(Date.parse(date) + input.dueDays * 86_400_000).toISOString() : null;
   await q.query(
     "insert into purchases (id, code, supplier_id, date, bill_no, total_cost, count, due_date, note, by_name) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
@@ -193,22 +279,23 @@ export async function addPurchase(
     ids.push(id);
     await q.query(
       `insert into phones (id, imei1, imei2, purchase_id, brand, model, storage, ram, colour, status, contents, grade, condition, condition_note,
-        battery, activated_on, warranty_until, lock_off, blacklist_checked, cost, price, stage, location, added_at, updated_at, missing)
-       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,'in_stock',$22,$23,$23,$24)`,
+        battery, activated_on, warranty_until, lock_off, blacklist_checked, cost, price, stage, location, added_at, updated_at, missing, min_price)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,'in_stock',$22,$23,$23,$24,$25)`,
       [id, p.imei1, p.imei2 ?? null, pid, p.brand, p.model, p.storage, p.ram ?? null, p.colour, p.status, p.contents, p.grade ?? null,
         p.condition ?? null, p.conditionNote ?? null, p.battery ?? null, p.activatedOn ?? null, p.warrantyUntil ?? null, p.lockOff,
-        p.blacklistChecked, p.cost, p.price, p.location, date, missing[i]],
+        p.blacklistChecked, p.cost, p.price, p.location, date, missing[i], p.minPrice ?? null],
     );
     if (!opts.quietPhones) await phoneEvent(q, u, id, "added", `Added from ${supplier.name} (${code})`, date);
   }
 
   const pays = [];
-  const paid = Math.round(Number(input.paidNow) || 0);
-  if (paid > 0) {
-    if (paid > total) throw new UserError(`Paid now (${rupees(paid)}) is more than the purchase total (${rupees(total)})`);
+  const lines = await moneyLines(q, input.payments, { amount: input.paidNow, mode: MODES.includes(input.paidMode!) ? input.paidMode : "cash" });
+  const paid = sumOf(lines);
+  if (paid > total) throw new UserError(`Paid now (${rupees(paid)}) is more than the purchase total (${rupees(total)})`);
+  for (const l of lines) {
     const spid = newId("sp");
-    await q.query("insert into supplier_payments (id, purchase_id, amount, mode, at, by_name) values ($1,$2,$3,$4,$5,$6)", [
-      spid, pid, paid, MODES.includes(input.paidMode!) ? input.paidMode : "cash", date, u.name,
+    await q.query("insert into supplier_payments (id, purchase_id, amount, mode, account_id, at, by_name) values ($1,$2,$3,$4,$5,$6,$7)", [
+      spid, pid, l.amount, l.mode, l.accountId, date, u.name,
     ]);
     pays.push(...(await one.supplierPayment(q, spid)));
   }
@@ -234,14 +321,15 @@ export async function updatePhone(q: Q, u: User, input: PhoneInput & { id: strin
   await assertImeisFree(q, [p], before.id);
   await q.query(
     `update phones set imei1=$2, imei2=$3, brand=$4, model=$5, storage=$6, ram=$7, colour=$8, status=$9, contents=$10, grade=$11, condition=$12,
-      condition_note=$13, battery=$14, activated_on=$15, warranty_until=$16, lock_off=$17, blacklist_checked=$18, cost=$19, price=$20, location=$21, updated_at=$22, missing=$23
+      condition_note=$13, battery=$14, activated_on=$15, warranty_until=$16, lock_off=$17, blacklist_checked=$18, cost=$19, price=$20, location=$21, updated_at=$22, missing=$23, min_price=$24
      where id=$1`,
     [before.id, p.imei1, p.imei2 ?? null, p.brand, p.model, p.storage, p.ram ?? null, p.colour, p.status, p.contents, p.grade ?? null, p.condition ?? null,
-      p.conditionNote ?? null, p.battery ?? null, p.activatedOn ?? null, p.warrantyUntil ?? null, p.lockOff, p.blacklistChecked, p.cost, p.price, p.location, now(), missing],
+      p.conditionNote ?? null, p.battery ?? null, p.activatedOn ?? null, p.warrantyUntil ?? null, p.lockOff, p.blacklistChecked, p.cost, p.price, p.location, now(), missing, p.minPrice ?? null],
   );
   // history in words, never with the buying price (staff can read history)
   const changes: string[] = [];
   if (before.price !== p.price) changes.push(`selling price ${rupees(before.price)} → ${rupees(p.price)}`);
+  if (before.minPrice !== p.minPrice) changes.push(p.minPrice ? `lowest price ${rupees(p.minPrice)}` : "lowest price removed");
   if (before.cost !== p.cost) changes.push("buying price changed");
   if (before.location !== p.location) changes.push(`moved to ${p.location}`);
   if (before.grade !== p.grade || before.condition !== p.condition || before.conditionNote !== p.conditionNote || before.battery !== p.battery) changes.push("condition updated");
@@ -264,11 +352,29 @@ export async function updatePhone(q: Q, u: User, input: PhoneInput & { id: strin
 export type SellInput = {
   buyer: BuyerInput; // id set and no name = existing buyer
   lines: { phoneId: string; price: number }[];
-  paidNow: number;
-  mode: PaymentMode;
+  /** paid now, split across accounts (e.g. ₹20,000 UPI + ₹50,000 bank) */
+  payments?: PaymentLine[];
+  /** older single payment (kept for the sample data and tests) */
+  paidNow?: number;
+  mode?: PaymentMode;
+  salesmanId?: string; // who made the sale; defaults to the person logged in
+  warranty?: string; // shop warranty printed on the bill
   note?: string;
   allowBelowCost?: boolean;
 };
+
+/** What has come in on a bill so far, after returns and refunds. */
+async function billMoney(q: Q, saleId: string, total: number) {
+  const [{ paid }] = await q.query<{ paid: number }>("select coalesce(sum(amount),0)::int as paid from buyer_payments where sale_id=$1", [saleId]);
+  const [{ back }] = await q.query<{ back: number }>(
+    "select coalesce(sum(si.price),0)::int as back from returns r join sale_items si on si.sale_id=r.sale_id and si.phone_id=r.phone_id where r.sale_id=$1",
+    [saleId],
+  );
+  const [{ refunds }] = await q.query<{ refunds: number }>("select coalesce(sum(refund),0)::int as refunds from returns where sale_id=$1", [saleId]);
+  const value = total - Number(back);
+  const netPaid = Number(paid) - Number(refunds);
+  return { value, netPaid, due: value - netPaid };
+}
 
 export async function sell(q: Q, u: User, input: SellInput): Promise<Patch & { saleId: string; code: string }> {
   if (!input.lines?.length) throw new UserError("Add at least one phone to the bill");
@@ -280,6 +386,7 @@ export async function sell(q: Q, u: User, input: SellInput): Promise<Patch & { s
   if (phones.length !== ids.length) throw new UserError("One of these phones no longer exists");
 
   let override = false;
+  const setsPrices = can(u.role, "editPhone");
   for (const l of input.lines) {
     const p = phones.find((x) => x.id === l.phoneId)!;
     const tag = `${phoneTitle(p)} (…${p.imei1.slice(-5)})`;
@@ -287,6 +394,8 @@ export async function sell(q: Q, u: User, input: SellInput): Promise<Patch & { s
     if (problem) throw new UserError(`${tag}: ${problem}`);
     const price = Math.round(Number(l.price));
     if (!(price > 0)) throw new UserError(`${tag}: enter the selling price`);
+    // staff can bargain only down to the lowest price the owner set (or not at all)
+    if (!setsPrices && price < (p.minPrice ?? p.price)) throw new UserError(`${tag}: the lowest price for this phone is ${rupees(p.minPrice ?? p.price)}`);
     if (price < p.cost) {
       if (input.allowBelowCost && can(u.role, "belowCost")) override = true;
       else throw new UserError(`${tag}: this price is too low for this phone. Ask the owner.`);
@@ -298,18 +407,28 @@ export async function sell(q: Q, u: User, input: SellInput): Promise<Patch & { s
   const buyer = (await one.buyer(q, buyerId))[0];
   if (!buyer) throw new UserError("Pick the buyer");
 
+  let salesman = u.name;
+  if (input.salesmanId) {
+    const s = (await staffList(q)).find((x) => x.id === input.salesmanId && x.active);
+    if (!s) throw new UserError("Pick who made the sale");
+    salesman = s.name;
+  }
+
   const settings = await getSettings(q);
   const total = input.lines.reduce((s, l) => s + l.price, 0);
-  const paid = Math.round(Number(input.paidNow) || 0);
-  if (paid < 0 || paid > total) throw new UserError(`Paid now must be between ₹0 and ${rupees(total)}`);
+  const lines = await moneyLines(q, input.payments, { amount: input.paidNow, mode: MODES.includes(input.mode!) ? input.mode : "cash" });
+  const paid = sumOf(lines);
+  if (paid > total) throw new UserError(`Paid now (${rupees(paid)}) is more than the bill (${rupees(total)})`);
 
   const id = newId("sa");
   const code = await nextCode(q, "sales", settings.billPrefix || "IQ");
   const token = randomBytes(12).toString("base64url");
   const at = now();
-  await q.query("insert into sales (id, code, buyer_id, at, total, token, note, by_name, override_by) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)", [
-    id, code, buyerId, at, total, token, input.note?.trim() || null, u.name, override ? u.name : null,
-  ]);
+  const warranty = input.warranty?.trim() && input.warranty !== "No warranty" ? input.warranty.trim().slice(0, 40) : null;
+  await q.query(
+    "insert into sales (id, code, buyer_id, at, total, token, note, by_name, override_by, salesman, warranty) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
+    [id, code, buyerId, at, total, token, input.note?.trim() || null, u.name, override ? u.name : null, salesman, warranty],
+  );
   for (const l of input.lines) {
     const p = phones.find((x) => x.id === l.phoneId)!;
     await q.query("insert into sale_items (sale_id, phone_id, price, imei, description) values ($1,$2,$3,$4,$5)", [id, p.id, l.price, p.imei1, phoneTitle(p)]);
@@ -317,64 +436,108 @@ export async function sell(q: Q, u: User, input: SellInput): Promise<Patch & { s
     await phoneEvent(q, u, p.id, "sold", `Sold to ${buyerLabel(buyer)} for ${rupees(l.price)} (${code})`, at);
   }
   const pays = [];
-  if (paid > 0) {
+  for (const l of lines) {
     const bp = newId("bp");
-    await q.query("insert into buyer_payments (id, sale_id, amount, mode, at, by_name) values ($1,$2,$3,$4,$5,$6)", [bp, id, paid, MODES.includes(input.mode) ? input.mode : "cash", at, u.name]);
+    await q.query("insert into buyer_payments (id, sale_id, amount, mode, account_id, at, by_name) values ($1,$2,$3,$4,$5,$6,$7)", [bp, id, l.amount, l.mode, l.accountId, at, u.name]);
     pays.push(...(await one.buyerPayment(q, bp)));
   }
   const a = await log(q, u, "sale", `Sold ${phones.length} phone${phones.length === 1 ? "" : "s"} to ${buyerLabel(buyer)} for ${rupees(total)} (${code})${override ? " — below cost, allowed by owner" : ""}`);
   return { saleId: id, code, sales: await salesByIds(q, [id]), phones: await phonesByIds(q, ids), buyers: [buyer], buyerPayments: pays, activity: await activityPatch(q, [a]) };
 }
 
-export async function recordBuyerPayment(q: Q, u: User, input: { saleId: string; amount: number; mode: PaymentMode; note?: string }): Promise<Patch> {
+/** Money coming in on a bill, in one or more parts (cash + UPI + bank…). */
+export async function recordBuyerPayment(
+  q: Q,
+  u: User,
+  input: { saleId: string; payments?: PaymentLine[]; amount?: number; mode?: PaymentMode; note?: string },
+): Promise<Patch> {
   const sale = (await salesByIds(q, [input.saleId]))[0];
   if (!sale) throw new UserError("That bill no longer exists");
-  const amount = Math.round(Number(input.amount));
+  const lines = await moneyLines(q, input.payments, { amount: input.amount, mode: MODES.includes(input.mode!) ? input.mode : "cash" });
+  const amount = sumOf(lines);
   if (!(amount > 0)) throw new UserError("Enter the amount received");
-  const [{ paid }] = await q.query<{ paid: number }>("select coalesce(sum(amount),0)::int as paid from buyer_payments where sale_id=$1", [sale.id]);
-  const [{ back }] = await q.query<{ back: number }>(
-    "select coalesce(sum(si.price),0)::int as back from returns r join sale_items si on si.sale_id=r.sale_id and si.phone_id=r.phone_id where r.sale_id=$1",
-    [sale.id],
-  );
-  const [{ refunds }] = await q.query<{ refunds: number }>("select coalesce(sum(refund),0)::int as refunds from returns where sale_id=$1", [sale.id]);
-  const due = sale.total - back - (Number(paid) - Number(refunds));
+  const { due } = await billMoney(q, sale.id, sale.total);
   if (amount > due) throw new UserError(`Only ${rupees(due)} is due on ${sale.code}`);
-  const id = newId("bp");
-  await q.query("insert into buyer_payments (id, sale_id, amount, mode, at, note, by_name) values ($1,$2,$3,$4,$5,$6,$7)", [id, sale.id, amount, MODES.includes(input.mode) ? input.mode : "cash", now(), input.note?.trim() || null, u.name]);
-  const a = await log(q, u, "payment", `Received ${rupees(amount)} for ${sale.code}`);
-  return { buyerPayments: await one.buyerPayment(q, id), activity: await activityPatch(q, [a]) };
+  const ids: string[] = [];
+  for (const l of lines) {
+    const id = newId("bp");
+    ids.push(id);
+    await q.query("insert into buyer_payments (id, sale_id, amount, mode, account_id, at, note, by_name) values ($1,$2,$3,$4,$5,$6,$7,$8)", [
+      id, sale.id, l.amount, l.mode, l.accountId, now(), input.note?.trim() || null, u.name,
+    ]);
+  }
+  const a = await log(q, u, "payment", `Received ${rupees(amount)} for ${sale.code} (${lines.map((l) => `${rupees(l.amount)} ${l.name}`).join(" + ")})`);
+  return { buyerPayments: (await Promise.all(ids.map((id) => one.buyerPayment(q, id)))).flat(), activity: await activityPatch(q, [a]) };
 }
 
-export async function paySupplier(q: Q, u: User, input: { purchaseId: string; amount: number; mode: PaymentMode; note?: string }): Promise<Patch> {
+/** Money going out to a supplier, in one or more parts. */
+export async function paySupplier(
+  q: Q,
+  u: User,
+  input: { purchaseId: string; payments?: PaymentLine[]; amount?: number; mode?: PaymentMode; note?: string },
+): Promise<Patch> {
   const pur = (await one.purchase(q, input.purchaseId))[0];
   if (!pur) throw new UserError("That purchase no longer exists");
-  const amount = Math.round(Number(input.amount));
+  const lines = await moneyLines(q, input.payments, { amount: input.amount, mode: MODES.includes(input.mode!) ? input.mode : "cash" });
+  const amount = sumOf(lines);
   if (!(amount > 0)) throw new UserError("Enter the amount paid");
   const [{ paid }] = await q.query<{ paid: number }>("select coalesce(sum(amount),0)::int as paid from supplier_payments where purchase_id=$1", [pur.id]);
   const due = pur.totalCost - Number(paid);
   if (amount > due) throw new UserError(`Only ${rupees(due)} is due on ${pur.code}`);
-  const id = newId("sp");
-  await q.query("insert into supplier_payments (id, purchase_id, amount, mode, at, note, by_name) values ($1,$2,$3,$4,$5,$6,$7)", [id, pur.id, amount, MODES.includes(input.mode) ? input.mode : "cash", now(), input.note?.trim() || null, u.name]);
+  const ids: string[] = [];
+  for (const l of lines) {
+    const id = newId("sp");
+    ids.push(id);
+    await q.query("insert into supplier_payments (id, purchase_id, amount, mode, account_id, at, note, by_name) values ($1,$2,$3,$4,$5,$6,$7,$8)", [
+      id, pur.id, l.amount, l.mode, l.accountId, now(), input.note?.trim() || null, u.name,
+    ]);
+  }
   const sup = (await one.supplier(q, pur.supplierId))[0];
-  const a = await log(q, u, "payment", `Paid ${rupees(amount)} to ${sup?.name ?? "supplier"} for ${pur.code}`);
-  return { supplierPayments: await one.supplierPayment(q, id), activity: await activityPatch(q, [a]) };
+  const a = await log(q, u, "payment", `Paid ${rupees(amount)} to ${sup?.name ?? "supplier"} for ${pur.code} (${lines.map((l) => `${rupees(l.amount)} from ${l.name}`).join(" + ")})`);
+  return { supplierPayments: (await Promise.all(ids.map((id) => one.supplierPayment(q, id)))).flat(), activity: await activityPatch(q, [a]) };
 }
 
-export async function recordReturn(q: Q, u: User, input: { phoneId: string; reason: string; refund: number }): Promise<Patch> {
+/** How much can be refunded if this phone comes back: only what was overpaid once the bill drops by its price. */
+export async function maxRefund(q: Q, phoneId: string) {
+  const p = (await phonesByIds(q, [phoneId]))[0];
+  if (!p?.saleId) return 0;
+  const sale = (await salesByIds(q, [p.saleId]))[0];
+  const { value, netPaid } = await billMoney(q, sale.id, sale.total);
+  return Math.max(0, Math.min(p.soldPrice ?? 0, netPaid - (value - (p.soldPrice ?? 0))));
+}
+
+export async function recordReturn(q: Q, u: User, input: { phoneId: string; reason: string; refund: number; accountId?: string }): Promise<Patch> {
   await q.query("select id from phones where id=$1 for update", [input.phoneId]);
   const p = (await phonesByIds(q, [input.phoneId]))[0];
   if (!p || p.stage !== "sold" || !p.saleId) throw new UserError("Only a sold phone can be returned");
   if (!input.reason?.trim()) throw new UserError("Write the reason for the return");
   const refund = Math.round(Number(input.refund) || 0);
-  if (refund < 0 || refund > (p.soldPrice ?? 0)) throw new UserError(`Refund must be between ₹0 and ${rupees(p.soldPrice ?? 0)}`);
+  const most = await maxRefund(q, p.id);
+  if (refund < 0 || refund > most)
+    throw new UserError(most === 0 ? "Nothing to refund: the buyer hasn't paid more than the bill is worth without this phone" : `Refund can be at most ${rupees(most)} (what the buyer overpaid once this phone is off the bill)`);
+  let accountId: string | null = null;
+  if (refund > 0) {
+    const fallback = (await accountsList(q)).find((a) => a.active && a.kind === "cash")?.id;
+    const [line] = await moneyLines(q, [{ accountId: input.accountId ?? fallback ?? "", amount: refund }]);
+    accountId = line.accountId;
+  }
   const id = newId("rt");
   const at = now();
-  await q.query("insert into returns (id, sale_id, phone_id, reason, refund, at, by_name) values ($1,$2,$3,$4,$5,$6,$7)", [id, p.saleId, p.id, input.reason.trim(), refund, at, u.name]);
+  await q.query("insert into returns (id, sale_id, phone_id, reason, refund, account_id, at, by_name) values ($1,$2,$3,$4,$5,$6,$7,$8)", [
+    id, p.saleId, p.id, input.reason.trim(), refund, accountId, at, u.name,
+  ]);
   await q.query("update phones set stage='in_stock', sale_id=null, sold_price=null, updated_at=$2 where id=$1", [p.id, at]);
   const sale = (await salesByIds(q, [p.saleId]))[0];
   await phoneEvent(q, u, p.id, "returned", `Returned from ${sale.code}: ${input.reason.trim()} (refund ${rupees(refund)})`, at);
   const a = await log(q, u, "return", `${phoneTitle(p)} returned from ${sale.code}, refund ${rupees(refund)}`);
   return { returns: await one.ret(q, id), phones: await phonesByIds(q, [p.id]), activity: await activityPatch(q, [a]) };
+}
+
+/** Note that a payment reminder was sent for a bill (the WhatsApp message itself is opened on the phone). */
+export async function remindSale(q: Q, u: User, input: { saleId: string }): Promise<Patch> {
+  const r = await q.query("update sales set reminders = reminders + 1, last_reminded_at = $2 where id=$1 returning code", [input.saleId, now()]);
+  if (!r.length) throw new UserError("That bill no longer exists");
+  return { sales: await salesByIds(q, [input.saleId]) };
 }
 
 /* ------------------------------------------------------------------ */
@@ -418,6 +581,9 @@ export async function saveSettings(q: Q, u: User, s: Settings): Promise<Patch> {
 export async function startLive(q: Q, u: User, input: { confirm: string }) {
   if (input.confirm.trim().toUpperCase() !== "START") throw new UserError('Type START to confirm');
   for (const t of TABLES_IN_DELETE_ORDER) await q.query(`delete from ${t}`);
+  // sample accounts and sample opening balances go too; the shop's three basic accounts stay, at zero
+  await q.query("delete from accounts where id not in ('acc-cash','acc-bank','acc-upi')");
+  await q.query("update accounts set opening = 0, active = true");
   await q.query("insert into settings (key, value) values ('data_mode','live') on conflict (key) do update set value='live'");
   await log(q, u, "settings", "Cleared sample data. Real use starts now");
 }

@@ -26,7 +26,7 @@ export function PageHeader({
 export function Panel({ title, action, children, className, bodyClassName }: { title: React.ReactNode; action?: React.ReactNode; children: React.ReactNode; className?: string; bodyClassName?: string }) {
   return (
     <section className={cn("card", className)}>
-      <div className="flex items-center justify-between gap-3 px-5 pb-1 pt-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-5 pb-1 pt-4">
         <h2 className="font-display text-[16.5px] font-bold">{title}</h2>
         {action}
       </div>

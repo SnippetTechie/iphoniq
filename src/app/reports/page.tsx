@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { Download } from "lucide-react";
 import { useStore } from "@/lib/data/store";
 import { useUI } from "@/lib/ui-store";
-import { nowMs, soldLines, startOfDay, startOfMonth, sum } from "@/lib/data/selectors";
+import { monthStarts, nowMs, soldLines, startOfDay, startOfMonth, sum } from "@/lib/data/selectors";
 import { buyerLabel, STATUS, type BuyerKind } from "@/lib/data/types";
 import { downloadSheet } from "@/lib/data/excel";
 import { rupees } from "@/lib/format";
@@ -18,6 +18,7 @@ const PRESETS = [
   { k: "today", label: "Today", range: () => [startOfDay(), Date.now()] },
   { k: "7", label: "Last 7 days", range: () => [startOfDay(new Date(Date.now() - 6 * 86_400_000)), Date.now()] },
   { k: "month", label: "This month", range: () => [startOfMonth(), Date.now()] },
+  { k: "year", label: "Last 12 months", range: () => [monthStarts(12)[0].from, Date.now()] },
   {
     k: "last",
     label: "Last month",
@@ -27,6 +28,8 @@ const PRESETS = [
     },
   },
 ] as const;
+
+type View = "months" | "buyer" | "salesman" | "model" | "phone";
 
 export default function ReportsPage() {
   const sales = useStore((s) => s.sales);
@@ -38,7 +41,7 @@ export default function ReportsPage() {
   const [to, setTo] = useState(() => ymd(nowMs()));
   const [kind, setKind] = useState<BuyerKind | "all">("all");
   const [buyerId, setBuyerId] = useState("");
-  const [view, setView] = useState<"buyer" | "model" | "phone">("buyer");
+  const [view, setView] = useState<View>("months");
 
   const buyerOf = useMemo(() => new Map(buyers.map((b) => [b.id, b])), [buyers]);
   const lines = useMemo(() => {
@@ -55,18 +58,35 @@ export default function ReportsPage() {
   const profit = value - cost;
 
   const groups = useMemo(() => {
-    const map = new Map<string, { label: string; sub?: string; n: number; value: number; profit: number }>();
+    const map = new Map<string, { label: string; sub?: string; n: number; b2b: number; b2c: number; value: number; profit: number }>();
     for (const l of lines) {
-      const key = view === "buyer" ? l.sale.buyerId : l.line.description.split(" · ").slice(0, 2).join(" · ");
       const b = buyerOf.get(l.sale.buyerId);
-      const g = map.get(key) ?? { label: view === "buyer" ? (b ? buyerLabel(b) : "Buyer") : key, sub: view === "buyer" ? b?.kind.toUpperCase() : undefined, n: 0, value: 0, profit: 0 };
+      const key =
+        view === "buyer" ? l.sale.buyerId : view === "salesman" ? l.sale.salesman ?? l.sale.by ?? "—" : l.line.description.split(" · ").slice(0, 2).join(" · ");
+      const label = view === "buyer" ? (b ? buyerLabel(b) : "Buyer") : key;
+      const g = map.get(key) ?? { label, sub: view === "buyer" ? b?.kind.toUpperCase() : undefined, n: 0, b2b: 0, b2c: 0, value: 0, profit: 0 };
       g.n++;
+      if (b?.kind === "b2b") g.b2b++;
+      else g.b2c++;
       g.value += l.line.price;
       g.profit += l.profit;
       map.set(key, g);
     }
-    return [...map.values()].sort((a, b) => b.value - a.value);
+    return [...map.values()].sort((a, b) => (view === "model" ? b.n - a.n : b.value - a.value));
   }, [lines, view, buyerOf]);
+
+  // month by month for the last 12 months (B2B/B2C and buyer filters apply; the date range doesn't)
+  const months = useMemo(
+    () =>
+      monthStarts(12).map((m) => {
+        const ls = soldLines(sales, phones, returns, m.from, m.to)
+          .filter((l) => kind === "all" || buyerOf.get(l.sale.buyerId)?.kind === kind)
+          .filter((l) => !buyerId || l.sale.buyerId === buyerId);
+        return { ...m, n: ls.length, value: sum(ls, (l) => l.line.price), profit: sum(ls, (l) => l.profit) };
+      }),
+    [sales, phones, returns, kind, buyerId, buyerOf],
+  );
+  const maxMonth = Math.max(1, ...months.map((m) => m.value));
 
   function exportExcel() {
     downloadSheet(
@@ -158,79 +178,146 @@ export default function ReportsPage() {
         <Kpi label="Profit" value={rupees(profit)} sub={value ? `${((profit / value) * 100).toFixed(1)}% of sales` : undefined} good />
       </div>
 
-      <div className="mt-6 flex gap-1 rounded-xl bg-line-soft p-1 text-[14px] font-semibold sm:w-fit">
+      <div className="mt-6 flex gap-1 overflow-x-auto rounded-xl bg-line-soft p-1 text-[14px] font-semibold sm:w-fit">
         {(
           [
-            ["buyer", "Who bought"],
-            ["model", "By model"],
+            ["months", "Month by month"],
+            ["buyer", "Top buyers"],
+            ["salesman", "Top salesmen"],
+            ["model", "Best sellers"],
             ["phone", "Each phone"],
           ] as const
         ).map(([k, l]) => (
-          <button key={k} onClick={() => setView(k)} className={cn("flex-1 rounded-lg px-4 py-2 transition sm:flex-none", view === k ? "bg-surface shadow-sm" : "text-ink-2")}>
+          <button key={k} onClick={() => setView(k)} className={cn("shrink-0 rounded-lg px-3.5 py-2 transition", view === k ? "bg-surface shadow-sm" : "text-ink-2")}>
             {l}
           </button>
         ))}
       </div>
 
-      <div className="mt-3 overflow-x-auto card">
-        {view === "phone" ? (
-          <table className="w-full min-w-[720px] text-[14px]">
-            <thead>
-              <tr className="border-b border-line text-left text-[12px] uppercase tracking-wider text-ink-3">
-                <th className="px-4 py-3 font-semibold">Date</th>
-                <th className="px-4 py-3 font-semibold">Phone</th>
-                <th className="px-4 py-3 font-semibold">Buyer</th>
-                <th className="px-4 py-3 text-right font-semibold">Sold</th>
-                <th className="px-4 py-3 text-right font-semibold">Bought</th>
-                <th className="px-4 py-3 text-right font-semibold">Profit</th>
-              </tr>
-            </thead>
-            <tbody>
-              {lines.map((l) => {
-                const b = buyerOf.get(l.sale.buyerId);
-                return (
-                  <tr key={l.sale.id + l.line.phoneId} onClick={() => l.phone && openPhone(l.phone.id)} className="cursor-pointer border-b border-line-soft last:border-0 hover:bg-mist">
-                    <td className="px-4 py-2.5 text-ink-2">{new Date(l.sale.at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</td>
-                    <td className="px-4 py-2.5">
-                      <div className="font-semibold">{l.line.description}</div>
-                      <div className="font-mono text-[12px] text-ink-3">…{l.line.imei.slice(-5)} · {l.sale.code}</div>
-                    </td>
-                    <td className="px-4 py-2.5">{b ? buyerLabel(b) : ""}</td>
-                    <td className="px-4 py-2.5 text-right font-semibold">{rupees(l.line.price)}</td>
-                    <td className="px-4 py-2.5 text-right text-ink-2">{rupees(l.cost)}</td>
-                    <td className={cn("px-4 py-2.5 text-right font-semibold", l.profit < 0 ? "text-st-scrap" : "text-st-ready")}>{rupees(l.profit)}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        ) : (
-          <table className="w-full min-w-[560px] text-[14px]">
-            <thead>
-              <tr className="border-b border-line text-left text-[12px] uppercase tracking-wider text-ink-3">
-                <th className="px-4 py-3 font-semibold">{view === "buyer" ? "Buyer" : "Model"}</th>
-                <th className="px-4 py-3 text-right font-semibold">Phones</th>
-                <th className="px-4 py-3 text-right font-semibold">Sales</th>
-                <th className="px-4 py-3 text-right font-semibold">Profit</th>
-              </tr>
-            </thead>
-            <tbody>
-              {groups.map((g) => (
-                <tr key={g.label} className="border-b border-line-soft last:border-0">
-                  <td className="px-4 py-2.5 font-semibold">
-                    {g.label}
-                    {g.sub && <span className="ml-2 rounded bg-brand-soft px-1.5 text-[11px] font-bold text-brand">{g.sub}</span>}
-                  </td>
-                  <td className="px-4 py-2.5 text-right">{g.n}</td>
-                  <td className="px-4 py-2.5 text-right font-semibold">{rupees(g.value)}</td>
-                  <td className={cn("px-4 py-2.5 text-right font-semibold", g.profit < 0 ? "text-st-scrap" : "text-st-ready")}>{rupees(g.profit)}</td>
+      {view === "months" ? (
+        <div className="mt-3 card p-5">
+          <p className="text-[13.5px] text-ink-2">Last 12 months{kind !== "all" ? ` · ${kind.toUpperCase()} only` : ""}. Bars are sales; the dark part is profit.</p>
+          <div className="mt-4 flex h-56 items-end gap-2">
+            {months.map((m) => (
+              <div key={m.from} className="group relative flex h-full flex-1 flex-col justify-end">
+                <div className="relative w-full rounded-t-md bg-brand/25 transition group-hover:bg-brand/40" style={{ height: `${Math.max(1, (m.value / maxMonth) * 100)}%` }}>
+                  <div className="absolute inset-x-0 bottom-0 rounded-t-md bg-brand" style={{ height: `${m.value ? Math.max(0, (m.profit / m.value) * 100) : 0}%` }} />
+                </div>
+                <div className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-2 hidden -translate-x-1/2 whitespace-nowrap rounded-lg bg-ink px-2.5 py-1.5 text-[12px] text-white shadow-lg group-hover:block">
+                  <b>{m.label}</b>: {rupees(m.value)} · {m.n} phones · profit {rupees(m.profit)}
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="mt-1.5 flex gap-2">
+            {months.map((m) => (
+              <div key={m.from} className="flex-1 truncate text-center text-[11px] text-ink-3">
+                {m.label}
+              </div>
+            ))}
+          </div>
+          <div className="mt-5 overflow-x-auto">
+            <table className="w-full min-w-[460px] text-[14px]">
+              <thead>
+                <tr className="border-b border-line-soft text-left text-[12px] uppercase tracking-wider text-ink-3">
+                  <th className="py-2 font-semibold">Month</th>
+                  <th className="py-2 text-right font-semibold">Phones</th>
+                  <th className="py-2 text-right font-semibold">Sales</th>
+                  <th className="py-2 text-right font-semibold">Profit</th>
+                  <th className="py-2 text-right font-semibold">vs month before</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        {!lines.length && <p className="px-4 py-12 text-center text-ink-3">Nothing sold in these dates.</p>}
-      </div>
+              </thead>
+              <tbody>
+                {[...months].reverse().map((m, i, arr) => {
+                  const prev = arr[i + 1];
+                  const pct = prev && prev.value ? Math.round(((m.value - prev.value) / prev.value) * 100) : null;
+                  return (
+                    <tr key={m.from} className="border-b border-line-soft last:border-0">
+                      <td className="py-2 font-semibold">{m.label}</td>
+                      <td className="py-2 text-right">{m.n}</td>
+                      <td className="py-2 text-right font-semibold">{rupees(m.value)}</td>
+                      <td className={cn("py-2 text-right font-semibold", m.profit < 0 ? "text-st-scrap" : "text-st-ready")}>{rupees(m.profit)}</td>
+                      <td className={cn("py-2 text-right text-[13px] font-semibold", pct === null ? "text-ink-3" : pct >= 0 ? "text-st-ready" : "text-st-scrap")}>
+                        {pct === null ? "—" : `${pct >= 0 ? "▲" : "▼"} ${Math.abs(pct)}%`}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
+        <div className="mt-3 overflow-x-auto card">
+          {view === "phone" ? (
+            <table className="w-full min-w-[720px] text-[14px]">
+              <thead>
+                <tr className="border-b border-line text-left text-[12px] uppercase tracking-wider text-ink-3">
+                  <th className="px-4 py-3 font-semibold">Date</th>
+                  <th className="px-4 py-3 font-semibold">Phone</th>
+                  <th className="px-4 py-3 font-semibold">Buyer</th>
+                  <th className="px-4 py-3 font-semibold">Sold by</th>
+                  <th className="px-4 py-3 text-right font-semibold">Sold</th>
+                  <th className="px-4 py-3 text-right font-semibold">Bought</th>
+                  <th className="px-4 py-3 text-right font-semibold">Profit</th>
+                </tr>
+              </thead>
+              <tbody>
+                {lines.map((l) => {
+                  const b = buyerOf.get(l.sale.buyerId);
+                  return (
+                    <tr key={l.sale.id + l.line.phoneId} onClick={() => l.phone && openPhone(l.phone.id)} className="cursor-pointer border-b border-line-soft last:border-0 hover:bg-mist">
+                      <td className="px-4 py-2.5 text-ink-2">{new Date(l.sale.at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</td>
+                      <td className="px-4 py-2.5">
+                        <div className="font-semibold">{l.line.description}</div>
+                        <div className="font-mono text-[12px] text-ink-3">…{l.line.imei.slice(-5)} · {l.sale.code}</div>
+                      </td>
+                      <td className="px-4 py-2.5">{b ? buyerLabel(b) : ""}</td>
+                      <td className="px-4 py-2.5 text-ink-2">{l.sale.salesman ?? l.sale.by}</td>
+                      <td className="px-4 py-2.5 text-right font-semibold">{rupees(l.line.price)}</td>
+                      <td className="px-4 py-2.5 text-right text-ink-2">{rupees(l.cost)}</td>
+                      <td className={cn("px-4 py-2.5 text-right font-semibold", l.profit < 0 ? "text-st-scrap" : "text-st-ready")}>{rupees(l.profit)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          ) : (
+            <table className="w-full min-w-[560px] text-[14px]">
+              <thead>
+                <tr className="border-b border-line text-left text-[12px] uppercase tracking-wider text-ink-3">
+                  <th className="px-4 py-3 font-semibold">#</th>
+                  <th className="px-4 py-3 font-semibold">{view === "buyer" ? "Buyer" : view === "salesman" ? "Sold by" : "Model"}</th>
+                  <th className="px-4 py-3 text-right font-semibold">Phones</th>
+                  {view !== "buyer" && <th className="px-4 py-3 text-right font-semibold">B2B · B2C</th>}
+                  <th className="px-4 py-3 text-right font-semibold">Sales</th>
+                  <th className="px-4 py-3 text-right font-semibold">Profit</th>
+                </tr>
+              </thead>
+              <tbody>
+                {groups.map((g, i) => (
+                  <tr key={g.label} className="border-b border-line-soft last:border-0">
+                    <td className="px-4 py-2.5 text-ink-3">{i + 1}</td>
+                    <td className="px-4 py-2.5 font-semibold">
+                      {g.label}
+                      {g.sub && <span className="ml-2 rounded bg-brand-soft px-1.5 text-[11px] font-bold text-brand">{g.sub}</span>}
+                    </td>
+                    <td className="px-4 py-2.5 text-right">{g.n}</td>
+                    {view !== "buyer" && (
+                      <td className="px-4 py-2.5 text-right text-ink-2">
+                        {g.b2b} · {g.b2c}
+                      </td>
+                    )}
+                    <td className="px-4 py-2.5 text-right font-semibold">{rupees(g.value)}</td>
+                    <td className={cn("px-4 py-2.5 text-right font-semibold", g.profit < 0 ? "text-st-scrap" : "text-st-ready")}>{rupees(g.profit)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {!lines.length && <p className="px-4 py-12 text-center text-ink-3">Nothing sold in these dates.</p>}
+        </div>
+      )}
     </div>
   );
 }

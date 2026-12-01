@@ -155,6 +155,40 @@ create table if not exists activity (
 -- added after go-live: details still missing on a phone (from an Excel import). Empty = complete.
 alter table phones add column if not exists missing text[] not null default '{}';
 
+-- money accounts (cash drawer, bank, UPI; owner and partners). Every payment says which one.
+create table if not exists accounts (
+  id text primary key,
+  name text not null,
+  kind text not null check (kind in ('cash','bank','upi')),
+  holder text,
+  opening integer not null default 0,
+  active boolean not null default true,
+  created_at timestamptz not null default now()
+);
+alter table buyer_payments add column if not exists account_id text references accounts(id);
+alter table supplier_payments add column if not exists account_id text references accounts(id);
+alter table returns add column if not exists account_id text references accounts(id);
+
+-- shop running costs
+create table if not exists expenses (
+  id text primary key,
+  at timestamptz not null,
+  category text not null,
+  amount integer not null check (amount > 0),
+  account_id text not null references accounts(id),
+  note text,
+  by_name text
+);
+
+-- who made the sale, the shop warranty given, payment reminders sent
+alter table sales add column if not exists salesman text;
+alter table sales add column if not exists warranty text;
+alter table sales add column if not exists reminders integer not null default 0;
+alter table sales add column if not exists last_reminded_at timestamptz;
+
+-- lowest price staff may bargain down to
+alter table phones add column if not exists min_price integer;
+
 create index if not exists phones_stage_idx on phones(stage);
 create index if not exists phone_events_phone_idx on phone_events(phone_id);
 create index if not exists sale_items_phone_idx on sale_items(phone_id);
@@ -172,11 +206,14 @@ alter table sale_items enable row level security;
 alter table buyer_payments enable row level security;
 alter table returns enable row level security;
 alter table phone_events enable row level security;
-alter table activity enable row level security
+alter table activity enable row level security;
+alter table accounts enable row level security;
+alter table expenses enable row level security
 `;
 
-/** Business tables, children first, for clearing sample data. Staff and settings are kept. */
+/** Business tables, children first, for clearing sample data. Staff, settings and money accounts are kept. */
 export const TABLES_IN_DELETE_ORDER = [
+  "expenses",
   "phone_events",
   "returns",
   "buyer_payments",

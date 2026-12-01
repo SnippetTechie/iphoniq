@@ -12,6 +12,8 @@ export const PERMISSIONS = {
   suppliers: ["owner", "manager"],
   reports: ["owner", "manager"],
   belowCost: ["owner"], // sell under the buying price
+  accounts: ["owner"], // add / rename money accounts
+  expenses: ["owner", "manager"],
   importStock: ["owner"],
   settings: ["owner"],
   staff: ["owner"],
@@ -40,6 +42,7 @@ export const PAGE_ACCESS: Record<string, readonly Role[]> = {
   "/buyers": PERMISSIONS.payments,
   "/suppliers": PERMISSIONS.suppliers,
   "/reports": PERMISSIONS.reports,
+  "/money": PERMISSIONS.expenses,
   "/import": PERMISSIONS.importStock,
   "/staff": PERMISSIONS.staff,
   "/settings": PERMISSIONS.settings,

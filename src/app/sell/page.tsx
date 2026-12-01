@@ -1,18 +1,20 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Banknote, CreditCard, Landmark, Plus, ReceiptText, Search, Smartphone, Trash2, X } from "lucide-react";
+import { Plus, ReceiptText, Search, ShieldCheck, Trash2, UserCheck, X } from "lucide-react";
 import { useStore } from "@/lib/data/store";
 import { useUI } from "@/lib/ui-store";
 import { can } from "@/lib/roles";
 import { searchPhones } from "@/lib/data/selectors";
 import { sellProblems } from "@/lib/data/rules";
-import { buyerLabel, CONDITIONS, phoneTitle, STATUS, STATUS_ORDER, type PaymentMode, type Phone, type PhoneStatus } from "@/lib/data/types";
+import { buyerLabel, CONDITIONS, phoneTitle, SALE_WARRANTIES, STATUS, STATUS_ORDER, type Phone, type PhoneStatus } from "@/lib/data/types";
 import { cleanImei } from "@/lib/imei";
 import { rupees } from "@/lib/format";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/fields";
+import { Input, Select } from "@/components/ui/fields";
+import { PaymentSplit, draftTotal, toLines, useDefaultAccount, type DraftLine } from "@/components/payment-split";
+import { usePeople } from "@/lib/people";
 import { ScanButton } from "@/components/scan-button";
 import { PhoneGlyph } from "@/components/phone-glyph";
 import { Imei, StatusPill, GradeBadge, StatusDot } from "@/components/pills";
@@ -22,12 +24,8 @@ import { cn } from "@/lib/utils";
 
 type Line = { phone: Phone; price: string };
 
-const MODES: { value: PaymentMode; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
-  { value: "cash", label: "Cash", icon: Banknote },
-  { value: "upi", label: "UPI", icon: Smartphone },
-  { value: "card", label: "Card", icon: CreditCard },
-  { value: "bank", label: "Bank", icon: Landmark },
-];
+/** Phones and tablets: don't pop the keyboard up by focusing the search box on our own. */
+const isTouch = () => typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
 
 export default function SellPage() {
   const user = useStore((s) => s.user)!;
@@ -43,38 +41,62 @@ export default function SellPage() {
   const [filter, setFilter] = useState<PhoneStatus | "all">("all");
   const [lines, setLines] = useState<Line[]>([]);
   const [buyer, setBuyer] = useState<BuyerChoice>(null);
-  const [paid, setPaid] = useState<string | null>(null);
-  const [mode, setMode] = useState<PaymentMode>("upi");
+  const [brand, setBrand] = useState("all");
+  const [pay, setPay] = useState<DraftLine[] | null>(null); // null = "all of it, into the default account"
+  const [salesmanId, setSalesmanId] = useState(user.id);
+  const [warranty, setWarranty] = useState<string>(SALE_WARRANTIES[0]);
   const [belowCost, setBelowCost] = useState(false);
   const [busy, setBusy] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
+  const people = usePeople();
+  const upi = useDefaultAccount("upi");
+
+  // a keyboard + mouse computer: put the cursor in the search box, ready for a barcode gun or typing
+  useEffect(() => {
+    if (!isTouch()) searchRef.current?.focus();
+  }, []);
 
   const inStock = useMemo(() => phones.filter((p) => p.stage === "in_stock"), [phones]);
+  const brands = useMemo(() => [...new Set(inStock.map((p) => p.brand))].sort(), [inStock]);
   const onBill = useMemo(() => new Set(lines.map((l) => l.phone.id)), [lines]);
   const results = useMemo(() => {
-    const base = inStock.filter((p) => filter === "all" || p.status === filter);
+    const base = inStock.filter((p) => (filter === "all" || p.status === filter) && (brand === "all" || p.brand === brand));
     const found = q.trim().length >= 2 ? searchPhones(base, q) : [...base].sort((a, b) => Date.parse(b.addedAt) - Date.parse(a.addedAt));
     return found.slice(0, 24);
-  }, [inStock, q, filter]);
+  }, [inStock, q, filter, brand]);
 
   const total = lines.reduce((s, l) => s + (Number(l.price) || 0), 0);
-  const paidNow = paid === null ? total : Number(paid) || 0;
+  const payLines = pay ?? (total > 0 ? [{ accountId: upi, amount: String(total) }] : [{ accountId: upi, amount: "" }]);
+  const paidNow = draftTotal(payLines);
   const under = lines.filter((l) => showCost && Number(l.price) < l.phone.cost);
+  // staff may bargain only down to the lowest price the owner set
+  const tooLow = lines.filter((l) => !canPrice && Number(l.price) < (l.phone.minPrice ?? l.phone.price));
 
   function add(p: Phone) {
     const blocked = sellProblems(p);
     if (blocked.length) return toast.error(`${phoneTitle(p)}: ${blocked[0]}`);
     if (onBill.has(p.id)) return toast("Already on the bill");
     setLines((ls) => [...ls, { phone: p, price: String(p.price) }]);
+    setPay(null);
     setQ("");
-    searchRef.current?.focus();
+    if (!isTouch()) searchRef.current?.focus();
   }
 
   const buyerReady =
     buyer &&
     ("existing" in buyer ||
       (buyer.fresh.name.trim() && buyer.fresh.phone.replace(/\D/g, "").length >= 10 && (buyer.fresh.kind === "b2c" || buyer.fresh.company?.trim())));
-  const blockedReason = !lines.length ? "Add a phone" : !buyerReady ? "Pick or add the buyer" : paidNow > total ? "Paid is more than the total" : under.length && !belowCost ? "Price below cost" : null;
+  const blockedReason = !lines.length
+    ? "Add a phone"
+    : !buyerReady
+      ? "Pick or add the buyer"
+      : tooLow.length
+        ? "Price is below the lowest allowed"
+        : paidNow > total
+          ? "Paid is more than the total"
+          : under.length && !belowCost
+            ? "Price below cost"
+            : null;
 
   async function submit() {
     if (!buyer) return;
@@ -82,8 +104,9 @@ export default function SellPage() {
     const res = await sell({
       buyer: "existing" in buyer ? { id: buyer.existing.id, name: "", kind: buyer.existing.kind, phone: "" } : buyer.fresh,
       lines: lines.map((l) => ({ phoneId: l.phone.id, price: Number(l.price) })),
-      paidNow,
-      mode,
+      payments: toLines(payLines),
+      salesmanId,
+      warranty,
       allowBelowCost: belowCost,
     });
     setBusy(false);
@@ -97,7 +120,8 @@ export default function SellPage() {
     openBill(res.saleId);
     setLines([]);
     setBuyer(null);
-    setPaid(null);
+    setPay(null);
+    setWarranty(SALE_WARRANTIES[0]);
     setBelowCost(false);
   }
 
@@ -115,7 +139,6 @@ export default function SellPage() {
             <Search className="pointer-events-none absolute left-4 top-1/2 size-5 -translate-y-1/2 text-ink-3" />
             <Input
               ref={searchRef}
-              autoFocus
               value={q}
               onChange={(e) => setQ(e.target.value)}
               onKeyDown={(e) => {
@@ -157,6 +180,19 @@ export default function SellPage() {
             </button>
           ))}
         </div>
+        {brands.length > 1 && (
+          <div className="mt-2 flex gap-2 overflow-x-auto pb-1 text-[13px]">
+            {["all", ...brands].map((b) => (
+              <button
+                key={b}
+                onClick={() => setBrand(b)}
+                className={cn("shrink-0 rounded-full border px-3 py-1.5 font-semibold transition", brand === b ? "border-brand bg-brand-soft text-brand-deep" : "border-line bg-surface text-ink-2 hover:border-ink-3")}
+              >
+                {b === "all" ? "All brands" : `${b} · ${inStock.filter((p) => p.brand === b).length}`}
+              </button>
+            ))}
+          </div>
+        )}
 
         <p className="eyebrow mb-2 mt-5">{q.trim().length >= 2 ? `${results.length === 24 ? "Top 24" : results.length} match${results.length === 1 ? "" : "es"}` : "Newest in stock"}</p>
         {results.length ? (
@@ -185,7 +221,8 @@ export default function SellPage() {
                   <div className="mt-auto flex items-end justify-between gap-2 pt-3">
                     <div>
                       <div className="font-display text-[19px] font-bold leading-none">{rupees(p.price)}</div>
-                      {showCost && <div className="mt-1 text-[11.5px] text-ink-3">bought {rupees(p.cost)}</div>}
+                      {p.minPrice && p.minPrice < p.price && <div className="mt-1 text-[11.5px] font-semibold text-st-ready">can go down to {rupees(p.minPrice)}</div>}
+                      {showCost && <div className="mt-0.5 text-[11.5px] text-ink-3">bought {rupees(p.cost)}</div>}
                     </div>
                     {blocked.length ? (
                       <span className="text-right text-[11.5px] font-semibold leading-tight text-st-repair">Can&apos;t sell yet</span>
@@ -239,6 +276,9 @@ export default function SellPage() {
               <ul className="max-h-[300px] space-y-2 overflow-y-auto">
                 {lines.map((l, i) => {
                   const low = showCost && Number(l.price) < l.phone.cost;
+                  const floor = l.phone.minPrice ?? l.phone.price;
+                  const staffLow = !canPrice && Number(l.price) < floor;
+                  const editable = canPrice || (l.phone.minPrice !== undefined && l.phone.minPrice < l.phone.price);
                   return (
                     <li key={l.phone.id} className={cn("flex items-center gap-3 rounded-xl border px-3 py-2", low ? "border-st-scrap/40 bg-st-scrap-bg/40" : "border-line-soft bg-mist/50")}>
                       <PhoneGlyph colour={l.phone.colour} className="size-9 bg-surface" />
@@ -246,14 +286,15 @@ export default function SellPage() {
                         <div className="truncate text-[13.5px] font-semibold">{phoneTitle(l.phone)}</div>
                         <Imei imei={l.phone.imei1} className="text-[11.5px]" />
                         {low && <div className="text-[11.5px] font-semibold text-st-scrap">below cost {rupees(l.phone.cost)}</div>}
+                        {!canPrice && editable && <div className={cn("text-[11.5px] font-semibold", staffLow ? "text-st-scrap" : "text-st-ready")}>range {rupees(floor)} – {rupees(l.phone.price)}</div>}
                       </div>
                       <Input
                         inputMode="numeric"
                         aria-label="Price"
-                        disabled={!canPrice}
+                        disabled={!editable}
                         value={l.price}
                         onChange={(e) => setLines((ls) => ls.map((x, j) => (j === i ? { ...x, price: e.target.value.replace(/\D/g, "") } : x)))}
-                        className={cn("h-9 w-[100px] px-2 text-right text-[14px] font-semibold disabled:bg-transparent disabled:border-transparent", low && "border-st-scrap text-st-scrap")}
+                        className={cn("h-9 w-[100px] px-2 text-right text-[14px] font-semibold disabled:bg-transparent disabled:border-transparent", (low || staffLow) && "border-st-scrap text-st-scrap")}
                       />
                       <button onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))} className="grid size-8 place-items-center rounded-lg text-ink-3 hover:bg-surface hover:text-st-scrap" aria-label="Remove">
                         <Trash2 className="size-4" />
@@ -263,30 +304,45 @@ export default function SellPage() {
                 })}
               </ul>
             )}
-            {!canPrice && lines.length > 0 && <p className="mt-2 text-[12.5px] text-ink-3">Prices are set by the owner.</p>}
+            {!canPrice && lines.length > 0 && <p className="mt-2 text-[12.5px] text-ink-3">Prices are set by the owner. Where a range is shown, you can bargain within it.</p>}
           </div>
 
           <div className="space-y-3 border-t border-line-soft bg-mist/40 px-5 py-4">
-            <div className="grid grid-cols-4 gap-1.5">
-              {MODES.map((m) => (
-                <button
-                  key={m.value}
-                  onClick={() => setMode(m.value)}
-                  className={cn("flex flex-col items-center gap-1 rounded-xl border py-2 text-[12.5px] font-semibold transition", mode === m.value ? "border-brand bg-brand-soft text-brand-deep" : "border-line bg-surface text-ink-2 hover:border-ink-3")}
-                >
-                  <m.icon className="size-4" />
-                  {m.label}
-                </button>
-              ))}
-            </div>
-            <div className="flex items-center justify-between gap-3">
-              <label htmlFor="paid" className="text-[14px] text-ink-2">
-                Paid now
-              </label>
-              <div className="flex items-center gap-2">
-                {paidNow < total && <span className="rounded-full bg-st-booked-bg px-2 py-0.5 text-[12px] font-semibold text-st-booked">{rupees(total - paidNow)} pending</span>}
-                <Input id="paid" inputMode="numeric" value={paid ?? String(total)} onChange={(e) => setPaid(e.target.value.replace(/\D/g, ""))} className="h-9 w-[120px] text-right font-semibold" />
+            <div>
+              <div className="mb-2 flex items-baseline justify-between">
+                <p className="eyebrow">Payment · paid to</p>
+                {total > 0 && pay !== null && (
+                  <button type="button" onClick={() => setPay(null)} className="text-[12.5px] font-semibold text-ink-3 hover:text-ink">
+                    Reset
+                  </button>
+                )}
               </div>
+              <PaymentSplit value={payLines} onChange={setPay} total={total} />
+              <p className="mt-1.5 text-[12px] text-ink-3">Leave an amount empty or lower for credit: the rest shows as pending on the bill.</p>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block">
+                <span className="mb-1 flex items-center gap-1 text-[12.5px] font-semibold text-ink-2">
+                  <UserCheck className="size-3.5" /> Sold by
+                </span>
+                <Select value={salesmanId} onChange={(e) => setSalesmanId(e.target.value)} aria-label="Sold by">
+                  {(people.length ? people : [{ id: user.id, name: user.name, role: user.role }]).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+              <label className="block">
+                <span className="mb-1 flex items-center gap-1 text-[12.5px] font-semibold text-ink-2">
+                  <ShieldCheck className="size-3.5" /> Shop warranty
+                </span>
+                <Select value={warranty} onChange={(e) => setWarranty(e.target.value)} aria-label="Shop warranty">
+                  {SALE_WARRANTIES.map((w) => (
+                    <option key={w}>{w}</option>
+                  ))}
+                </Select>
+              </label>
             </div>
             {under.length > 0 && (
               <div className="rounded-xl bg-st-scrap-bg px-3.5 py-3 text-[13px] text-st-scrap">

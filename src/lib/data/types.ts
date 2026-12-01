@@ -68,6 +68,7 @@ export type Phone = {
   blacklistChecked: boolean; // checked on Sanchar Saathi / CEIR
   cost: number; // buying rate (0 for staff)
   price: number; // selling rate
+  minPrice?: number; // lowest the owner allows staff to bargain down to (never below cost)
   stage: Stage;
   location: Location;
   saleId?: string;
@@ -117,11 +118,23 @@ export type Purchase = {
 export type PaymentMode = "cash" | "upi" | "card" | "bank";
 export const PAYMENT_MODES: Record<PaymentMode, string> = { cash: "Cash", upi: "UPI", card: "Card", bank: "Bank transfer" };
 
+/**
+ * Where money is kept: the cash drawer, a bank account, a UPI ID. The shop has several (owner, partners),
+ * so every payment in or out says which account it went to or came from.
+ */
+export type AccountKind = "cash" | "bank" | "upi";
+export const ACCOUNT_KINDS: Record<AccountKind, string> = { cash: "Cash", bank: "Bank", upi: "UPI" };
+export type Account = { id: string; name: string; kind: AccountKind; holder?: string; opening: number; active: boolean };
+
+/** One part of a payment: how much, into (or out of) which account. A bill can be paid in several parts. */
+export type PaymentLine = { accountId: string; amount: number };
+
 export type SupplierPayment = {
   id: string;
   purchaseId: string;
   amount: number;
   mode: PaymentMode;
+  accountId?: string;
   at: string;
   note?: string;
   by?: string;
@@ -156,8 +169,12 @@ export type Sale = {
   total: number;
   token: string; // for the share link
   note?: string;
-  by?: string;
+  by?: string; // who entered it
+  salesman?: string; // who made the sale (for "top salesmen")
+  warranty?: string; // shop warranty given, e.g. "7 days", printed on the bill
   overrideBy?: string; // owner allowed a price below cost
+  reminders: number; // payment reminders sent
+  lastRemindedAt?: string;
 };
 
 export type BuyerPayment = {
@@ -165,6 +182,7 @@ export type BuyerPayment = {
   saleId: string;
   amount: number;
   mode: PaymentMode;
+  accountId?: string;
   at: string;
   note?: string;
   by?: string;
@@ -176,15 +194,23 @@ export type ReturnRecord = {
   phoneId: string;
   reason: string;
   refund: number;
+  accountId?: string; // refund paid from
   at: string;
   by?: string;
 };
+
+/** Shop running costs: salary, rent, electricity, tea… paid from one of the accounts. */
+export const EXPENSE_CATEGORIES = ["Salary", "Rent", "Electricity", "Internet & phone", "Repairs & parts", "Transport", "Tea & food", "Marketing", "Other"] as const;
+export type Expense = { id: string; at: string; category: string; amount: number; accountId: string; note?: string; by?: string };
+
+/** Shop warranty choices printed on the bill. */
+export const SALE_WARRANTIES = ["No warranty", "7 days", "15 days", "1 month", "3 months", "6 months"] as const;
 
 export type Activity = {
   id: string;
   at: string;
   text: string;
-  kind: "stock" | "sale" | "payment" | "return" | "edit" | "staff" | "settings" | "supplier" | "buyer";
+  kind: "stock" | "sale" | "payment" | "return" | "edit" | "staff" | "settings" | "supplier" | "buyer" | "expense" | "account";
   by?: string;
 };
 

@@ -271,6 +271,11 @@ export function PhoneFields({
         <Field label="Selling price ₹" hint={showCost ? "Never below buying" : undefined}>
           <Input inputMode="numeric" value={v.price || ""} onChange={(e) => set("price", Number(e.target.value.replace(/\D/g, "")))} />
         </Field>
+        {showCost && (
+          <Field label="Lowest price ₹ (optional)" hint="Staff can bargain down to this. Empty = selling price only">
+            <Input inputMode="numeric" value={v.minPrice || ""} onChange={(e) => set("minPrice", Number(e.target.value.replace(/\D/g, "")) || undefined)} />
+          </Field>
+        )}
       </div>
     </div>
   );

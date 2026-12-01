@@ -77,8 +77,15 @@ html {
 }
 
 body {
+  /* never let one wide element make a phone zoom the whole page out */
+  overflow-x: clip;
   font-family: var(--font-sans);
   font-feature-settings: "tnum" 1;
+}
+
+/* grid items may shrink to the screen; otherwise one long row widens the whole column on a phone */
+.grid > * {
+  min-width: 0;
 }
 
 .font-display {
@@ -90,6 +97,12 @@ body {
 :focus-visible {
   outline: 2px solid var(--color-brand);
   outline-offset: 2px;
+}
+/* text boxes already show their own blue ring; a second outline looks like a glitch */
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+  outline: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

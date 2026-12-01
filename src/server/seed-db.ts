@@ -200,8 +200,27 @@ export async function loadSampleData(q: Q) {
   }
   // one return, so the screens show how it looks
   const sold = await q.query<{ id: string; sold_price: number }>("select id, sold_price from phones where stage='sold' and status='pre_owned' limit 1");
-  if (sold[0]) await svc.recordReturn(q, owner, { phoneId: sold[0].id, reason: "Customer found Face ID not working", refund: Number(sold[0].sold_price) });
-  await q.query("delete from activity where kind in ('supplier','buyer')");
+  if (sold[0]) await svc.recordReturn(q, owner, { phoneId: sold[0].id, reason: "Customer found Face ID not working", refund: await svc.maxRefund(q, sold[0].id) });
+
+  // a partner's account, and a month of running costs paid from the accounts
+  await svc.ensureAccounts(q);
+  await q.query("insert into accounts (id, name, kind, holder) values ('acc-partner','Partner bank','bank','Partner') on conflict (id) do nothing");
+  // sample opening balances, so the sample purchases don't push the bank deep below zero
+  await q.query("update accounts set opening = case id when 'acc-bank' then 9500000 when 'acc-cash' then 50000 when 'acc-partner' then 200000 else 0 end");
+  const EXP: [string, number, string, number][] = [
+    ["Rent", 35000, "acc-bank", 28],
+    ["Salary", 18000, "acc-bank", 27],
+    ["Salary", 15000, "acc-partner", 27],
+    ["Electricity", 4200, "acc-upi", 20],
+    ["Internet & phone", 1499, "acc-upi", 18],
+    ["Transport", 800, "acc-cash", 12],
+    ["Tea & food", 650, "acc-cash", 6],
+    ["Repairs & parts", 2400, "acc-cash", 3],
+    ["Tea & food", 420, "acc-cash", 1],
+  ];
+  for (const [category, amount, accountId, daysAgo] of EXP)
+    await svc.saveExpense(q, owner, { category, amount, accountId, at: new Date(Date.now() - daysAgo * 86_400_000).toISOString() });
+  await q.query("delete from activity where kind in ('supplier','buyer','expense','account')");
   // stock entries happened on their purchase dates
   await q.query("update activity a set at = p.date from purchases p where a.kind='stock' and a.text like '%(' || p.code || ')%'");
 }

@@ -28,6 +28,7 @@ export const FIELDS = {
   age: "Age of device",
   cost: "Buying price",
   price: "Selling price",
+  minPrice: "Lowest price",
   supplier: "Supplier",
   date: "Date bought",
   location: "Shop / godown",
@@ -56,6 +57,7 @@ const EXACT: Record<Exclude<Field, "ignore">, string[]> = {
   age: ["age", "agemonths", "ageofdevice", "deviceage", "months", "used", "usedfor", "ageofphone"],
   cost: ["buyingprice", "buying", "cost", "costprice", "purchaseprice", "buyrate", "buyingrate", "purchase", "pp", "cp", "landing", "landingprice"],
   price: ["sellingprice", "selling", "sp", "sellrate", "sellingrate", "mrp", "price", "rate", "saleprice", "sale"],
+  minPrice: ["lowestprice", "minprice", "minimumprice", "floorprice", "lowest", "minrate"],
   supplier: ["supplier", "vendor", "from", "party", "dealer", "purchasedfrom", "boughtfrom", "seller", "source"],
   date: ["date", "purchasedate", "dateofpurchase", "inwarddate", "boughton", "indate"],
   location: ["location", "place", "kept", "godown", "branch"],
@@ -341,6 +343,7 @@ export function parseRows(rows: Cell[][], mapping: Field[], firstRow: number, op
       blacklistChecked: true,
       cost: parseMoney(col(r, "cost")),
       price: parseMoney(col(r, "price")),
+      minPrice: parseMoney(col(r, "minPrice")) || undefined,
       location: /godown|warehouse|store\s*room/i.test(text(col(r, "location"))) ? "Godown" : "Shop",
     };
     // a condition remark often says the condition ("light scratch on back") even with no condition column

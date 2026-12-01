@@ -1,6 +1,7 @@
 import { PGlite } from "@electric-sql/pglite";
 import type { Q } from "@/server/db";
 import { SCHEMA_SQL } from "@/server/schema";
+import { ensureAccounts } from "@/server/service";
 import { withCheckDigit } from "@/lib/imei";
 import type { PhoneInput } from "@/lib/data/rules";
 import { monthsAgo } from "@/lib/data/rules";
@@ -12,6 +13,7 @@ export async function makeDb() {
   await pg.waitReady;
   for (const stmt of SCHEMA_SQL.split(/;\s*\n/).map((s) => s.trim()).filter(Boolean)) await pg.query(stmt);
   const q: Q = { query: async (text, params) => (await pg.query(text, params)).rows as never };
+  await ensureAccounts(q); // like the app does on start: Cash counter, Shop bank, Shop UPI
   /** run like the app does: all or nothing */
   const tx = <R>(fn: (q: Q) => Promise<R>) => pg.transaction((t) => fn({ query: async (text, params) => (await t.query(text, params)).rows as never }));
   return { pg, q, tx };

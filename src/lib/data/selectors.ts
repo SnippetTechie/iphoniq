@@ -1,4 +1,4 @@
-import type { BuyerPayment, Phone, Purchase, ReturnRecord, Sale, SupplierPayment } from "./types";
+import type { Account, BuyerPayment, Expense, Phone, Purchase, ReturnRecord, Sale, SupplierPayment } from "./types";
 import { CONDITIONS, phoneTitle, STATUS } from "./types";
 
 export type MoneyStatus = "paid" | "part" | "unpaid";
@@ -75,3 +75,60 @@ export function sum<T>(list: T[], f: (x: T) => number) {
 
 /** Days a phone has been sitting in stock. */
 export const daysInStock = (p: Phone) => Math.floor((Date.now() - Date.parse(p.addedAt)) / 86_400_000);
+
+/* ---------------- money accounts ---------------- */
+
+export type LedgerRow = { id: string; at: string; accountId: string; amount: number; dir: "in" | "out"; what: string; ref?: string; kind: "sale" | "supplier" | "refund" | "expense" };
+
+/** Every rupee in and out of every account, newest first. Names come from the caller (they're role-dependent). */
+export function ledger(d: {
+  buyerPayments: BuyerPayment[];
+  supplierPayments: SupplierPayment[];
+  returns: ReturnRecord[];
+  expenses: Expense[];
+  sales: Sale[];
+  purchases: Purchase[];
+  label: { sale: (s?: Sale) => string; purchase: (p?: Purchase) => string };
+}): LedgerRow[] {
+  const sale = new Map(d.sales.map((s) => [s.id, s]));
+  const pur = new Map(d.purchases.map((p) => [p.id, p]));
+  const rows: LedgerRow[] = [
+    ...d.buyerPayments.filter((p) => p.accountId).map((p) => ({ id: p.id, at: p.at, accountId: p.accountId!, amount: p.amount, dir: "in" as const, what: d.label.sale(sale.get(p.saleId)), ref: sale.get(p.saleId)?.code, kind: "sale" as const })),
+    ...d.supplierPayments.filter((p) => p.accountId).map((p) => ({ id: p.id, at: p.at, accountId: p.accountId!, amount: p.amount, dir: "out" as const, what: d.label.purchase(pur.get(p.purchaseId)), ref: pur.get(p.purchaseId)?.code, kind: "supplier" as const })),
+    ...d.returns.filter((r) => r.accountId && r.refund > 0).map((r) => ({ id: r.id, at: r.at, accountId: r.accountId!, amount: r.refund, dir: "out" as const, what: `Refund · ${d.label.sale(sale.get(r.saleId))}`, ref: sale.get(r.saleId)?.code, kind: "refund" as const })),
+    ...d.expenses.map((e) => ({ id: e.id, at: e.at, accountId: e.accountId, amount: e.amount, dir: "out" as const, what: e.category + (e.note ? ` · ${e.note}` : ""), kind: "expense" as const })),
+  ];
+  return rows.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
+
+/** Balance of each account: opening + money in − money out. */
+export function accountBalances(accounts: Account[], rows: LedgerRow[], from = 0) {
+  return accounts.map((a) => {
+    const mine = rows.filter((r) => r.accountId === a.id);
+    const inAll = sum(mine.filter((r) => r.dir === "in"), (r) => r.amount);
+    const outAll = sum(mine.filter((r) => r.dir === "out"), (r) => r.amount);
+    const recent = mine.filter((r) => Date.parse(r.at) >= from);
+    return {
+      account: a,
+      balance: a.opening + inAll - outAll,
+      inPeriod: sum(recent.filter((r) => r.dir === "in"), (r) => r.amount),
+      outPeriod: sum(recent.filter((r) => r.dir === "out"), (r) => r.amount),
+    };
+  });
+}
+
+/** Most that can be refunded if this phone comes back: what was overpaid once the bill drops by its price. */
+export function maxRefundFor(phone: Pick<Phone, "saleId" | "soldPrice">, sales: Sale[], payments: BuyerPayment[], returns: ReturnRecord[]) {
+  const s = sales.find((x) => x.id === phone.saleId);
+  if (!s) return 0;
+  const m = saleMoney(s, payments, returns);
+  return Math.max(0, Math.min(phone.soldPrice ?? 0, m.paid - (m.value - (phone.soldPrice ?? 0))));
+}
+
+/** Month buckets for the last `n` months (oldest first), for month-by-month charts. */
+export function monthStarts(n: number, now = new Date()) {
+  return Array.from({ length: n }, (_, i) => {
+    const d = new Date(now.getFullYear(), now.getMonth() - (n - 1 - i), 1);
+    return { from: d.getTime(), to: new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime(), label: d.toLocaleDateString("en-IN", { month: "short", year: "2-digit" }) };
+  });
+}

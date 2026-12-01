@@ -2,16 +2,16 @@
 
 import { useState } from "react";
 import { toast } from "sonner";
-import { Copy, IndianRupee, MessageCircle, Printer, Share2 } from "lucide-react";
+import { BellRing, Copy, IndianRupee, MessageCircle, Printer, Share2 } from "lucide-react";
 import { useStore } from "@/lib/data/store";
 import { useUI } from "@/lib/ui-store";
 import { can } from "@/lib/roles";
 import { Sheet } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
-import { Field, Input, Select } from "@/components/ui/fields";
+import { PaymentSplit, draftTotal, toLines, useDefaultAccount, type DraftLine } from "@/components/payment-split";
 import { BillDoc } from "@/components/bill-doc";
 import { saleMoney } from "@/lib/data/selectors";
-import { buyerLabel, PAYMENT_MODES, type Buyer, type PaymentMode, type Sale } from "@/lib/data/types";
+import { buyerLabel, type Buyer, type Sale } from "@/lib/data/types";
 import { rupees } from "@/lib/format";
 
 export const billLink = (s: Sale) => `${window.location.origin}/b/${s.token}`;
@@ -65,6 +65,7 @@ function BillPanel({ sale }: { sale: Sale }) {
   const settings = useStore((s) => s.settings)!;
   const payments = useStore((s) => s.buyerPayments);
   const returns = useStore((s) => s.returns);
+  const accounts = useStore((s) => s.accounts);
   const money = saleMoney(sale, payments, returns);
   return (
     <div className="p-4 pt-14 sm:p-6 sm:pt-14">
@@ -88,10 +89,16 @@ function BillPanel({ sale }: { sale: Sale }) {
           <Printer /> Print
         </Button>
       </div>
-      <BillDoc sale={sale} buyer={buyer} settings={settings} payments={payments} returns={returns} className="border-0 p-0 sm:p-0" />
-      {money.due > 0 && can(user.role, "payments") && <ReceivePayment sale={sale} due={money.due} />}
+      <BillDoc sale={sale} buyer={buyer} settings={settings} payments={payments} returns={returns} accounts={accounts} className="border-0 p-0 shadow-none sm:p-0" />
+      {money.due > 0 && can(user.role, "payments") && (
+        <>
+          <ReminderButton sale={sale} due={money.due} />
+          <ReceivePayment sale={sale} due={money.due} />
+        </>
+      )}
       <p className="no-print mt-5 text-[12.5px] text-ink-3">
-        Made by {sale.by}
+        Entered by {sale.by}
+        {sale.salesman && sale.salesman !== sale.by && ` · sold by ${sale.salesman}`}
         {sale.overrideBy && ` · price below cost allowed by ${sale.overrideBy}`}
         {buyer && ` · ${buyerLabel(buyer)}`}
       </p>
@@ -99,45 +106,70 @@ function BillPanel({ sale }: { sale: Sale }) {
   );
 }
 
+/** WhatsApp text for a payment reminder. */
+export function reminderText(sale: Sale, buyer: Buyer | undefined, due: number, shop: string) {
+  return `Hi ${buyer?.name ?? ""}, a gentle reminder from ${shop}: ${rupees(due)} is pending on bill ${sale.code}. You can see the bill here: ${billLink(sale)}. Thank you!`;
+}
+
+/** Open WhatsApp with the reminder, and count it on the bill. */
+export function useSendReminder() {
+  const remind = useStore((s) => s.remindSale);
+  const settings = useStore((s) => s.settings);
+  return async (sale: Sale, buyer: Buyer | undefined, due: number) => {
+    const digits = (buyer?.phone ?? "").replace(/\D/g, "");
+    const to = digits.length === 10 ? `91${digits}` : digits;
+    window.open(`https://wa.me/${to}?text=${encodeURIComponent(reminderText(sale, buyer, due, settings?.shopName ?? "our shop"))}`, "_blank", "noopener");
+    const res = await remind(sale.id);
+    if (!res.ok) toast.error(res.error);
+  };
+}
+
+export function ReminderButton({ sale, due }: { sale: Sale; due: number }) {
+  const buyer = useStore((s) => s.buyers.find((b) => b.id === sale.buyerId));
+  const send = useSendReminder();
+  return (
+    <div className="no-print mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-st-booked/30 bg-st-booked-bg/50 px-4 py-3">
+      <div className="text-[13.5px]">
+        <b className="text-st-booked">{rupees(due)} pending</b>
+        <div className="text-[12.5px] text-ink-3">
+          {sale.reminders ? `${sale.reminders} reminder${sale.reminders === 1 ? "" : "s"} sent · last ${new Date(sale.lastRemindedAt!).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}` : "No reminder sent yet"}
+        </div>
+      </div>
+      <Button variant="outline" onClick={() => send(sale, buyer, due)}>
+        <BellRing /> Send payment reminder
+      </Button>
+    </div>
+  );
+}
+
+/** Money in on a due bill, split if needed (cash + UPI + bank…), each part into its own account. */
 export function ReceivePayment({ sale, due, onDone }: { sale: Sale; due: number; onDone?: () => void }) {
   const record = useStore((s) => s.recordBuyerPayment);
-  const [amount, setAmount] = useState(String(due));
-  const [mode, setMode] = useState<PaymentMode>("upi");
+  const upi = useDefaultAccount("upi");
+  const [lines, setLines] = useState<DraftLine[]>([{ accountId: upi, amount: String(due) }]);
   const [busy, setBusy] = useState(false);
+  const amount = draftTotal(lines);
   return (
-    <div className="no-print mt-5 rounded-2xl border border-line bg-mist p-4">
+    <div className="no-print mt-4 rounded-2xl border border-line bg-mist p-4">
       <p className="flex items-center gap-1.5 font-semibold">
         <IndianRupee className="size-4" /> Receive payment · {rupees(due)} due
       </p>
-      <div className="mt-3 grid grid-cols-[1fr_1fr_auto] items-end gap-2">
-        <Field label="Amount ₹">
-          <Input inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, ""))} />
-        </Field>
-        <Field label="How">
-          <Select value={mode} onChange={(e) => setMode(e.target.value as PaymentMode)}>
-            {(Object.keys(PAYMENT_MODES) as PaymentMode[]).map((m) => (
-              <option key={m} value={m}>
-                {PAYMENT_MODES[m]}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <Button
-          className="h-11"
-          disabled={busy || !Number(amount)}
-          onClick={async () => {
-            setBusy(true);
-            const res = await record({ saleId: sale.id, amount: Number(amount), mode });
-            setBusy(false);
-            if (res.ok) {
-              toast.success(`Received ${rupees(Number(amount))}`);
-              onDone?.();
-            } else toast.error(res.error);
-          }}
-        >
-          Save
-        </Button>
-      </div>
+      <PaymentSplit className="mt-3" value={lines} onChange={setLines} total={due} />
+      <Button
+        className="mt-3 w-full"
+        disabled={busy || !amount || amount > due}
+        onClick={async () => {
+          setBusy(true);
+          const res = await record({ saleId: sale.id, payments: toLines(lines) });
+          setBusy(false);
+          if (res.ok) {
+            toast.success(`Received ${rupees(amount)}`);
+            onDone?.();
+          } else toast.error(res.error);
+        }}
+      >
+        {amount > due ? "More than what's due" : `Save · ${rupees(amount)} received`}
+      </Button>
     </div>
   );
 }

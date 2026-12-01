@@ -53,8 +53,8 @@ describe("adding stock", () => {
     await expect(buy([sealed()], { paidNow: 70000 })).rejects.toThrow(/more than the purchase total/);
   });
 
-  it("a walk-in seller must give a mobile and an ID", async () => {
-    await expect(db.tx((q) => svc.addPurchase(q, OWNER, { supplier: { name: "Asif", kind: "walk_in" }, phones: [used()] }))).rejects.toThrow(/mobile number/);
+  it("a walk-in seller must give an ID (mobile is optional)", async () => {
+    await expect(db.tx((q) => svc.addPurchase(q, OWNER, { supplier: { name: "Asif", kind: "walk_in" }, phones: [used()] }))).rejects.toThrow(/ID/);
     await expect(
       db.tx((q) => svc.addPurchase(q, OWNER, { supplier: { name: "Asif", kind: "walk_in", phone: "9876543210" }, phones: [used()] })),
     ).rejects.toThrow(/ID/);
@@ -90,7 +90,7 @@ describe("selling", () => {
   it("price floor: staff and manager can never sell below cost", async () => {
     const { phones } = await buy();
     const line = [{ phoneId: phones![0].id, price: 59999 }];
-    await expect(sell(STAFF, { lines: line })).rejects.toThrow(/too low/);
+    await expect(sell(STAFF, { lines: line })).rejects.toThrow(/lowest price/);
     await expect(sell(MANAGER, { lines: line, allowBelowCost: true })).rejects.toThrow(/too low/);
     // the message never reveals the buying price
     await expect(sell(STAFF, { lines: line })).rejects.not.toThrow(/60,000/);
@@ -106,7 +106,20 @@ describe("selling", () => {
 
   it("selling at exactly the buying price is allowed", async () => {
     const { phones } = await buy();
-    await expect(sell(STAFF, { lines: [{ phoneId: phones![0].id, price: 60000 }] })).resolves.toBeTruthy();
+    await expect(sell(MANAGER, { lines: [{ phoneId: phones![0].id, price: 60000 }] })).resolves.toBeTruthy();
+  });
+
+  it("staff sell at the selling price, or bargain down only to the lowest price the owner set", async () => {
+    const { phones } = await buy([sealed(), sealed({ minPrice: 62000 })]);
+    const [fixed, range] = phones!;
+    await expect(sell(STAFF, { lines: [{ phoneId: fixed.id, price: 64000 }] })).rejects.toThrow(/lowest price for this phone is ₹65,000/);
+    await expect(sell(STAFF, { lines: [{ phoneId: range.id, price: 61999 }] })).rejects.toThrow(/lowest price for this phone is ₹62,000/);
+    await expect(sell(STAFF, { lines: [{ phoneId: range.id, price: 62000 }] })).resolves.toBeTruthy();
+  });
+
+  it("the lowest price can't be below cost or above the selling price", async () => {
+    await expect(buy([sealed({ minPrice: 59000 })])).rejects.toThrow(/below the buying price/);
+    await expect(buy([sealed({ minPrice: 66000 })])).rejects.toThrow(/above the selling price/);
   });
 
   it("a pre-owned phone can't be sold until it's unlocked and blacklist-checked", async () => {
@@ -155,7 +168,7 @@ describe("returns", () => {
     const { phones } = await buy();
     const id = phones![0].id;
     const sale = await sell(OWNER, { lines: [{ phoneId: id, price: 65000 }], paidNow: 65000 });
-    await expect(db.tx((q) => svc.recordReturn(q, OWNER, { phoneId: id, reason: "Face ID", refund: 70000 }))).rejects.toThrow(/Refund must be/);
+    await expect(db.tx((q) => svc.recordReturn(q, OWNER, { phoneId: id, reason: "Face ID", refund: 70000 }))).rejects.toThrow(/Refund can be at most ₹65,000/);
     const ret = await db.tx((q) => svc.recordReturn(q, OWNER, { phoneId: id, reason: "Face ID", refund: 65000 }));
     expect(ret.phones![0]).toMatchObject({ stage: "in_stock", saleId: undefined });
     const snap = await loadSnapshot(db.q);
@@ -164,6 +177,27 @@ describe("returns", () => {
     const again = await sell(OWNER, { lines: [{ phoneId: id, price: 64000 }] });
     expect(again.code).toBe("IQ-0002");
     expect(sale.code).toBe("IQ-0001");
+  });
+
+  it("B2B: a returned phone comes off the bill; refund only what was overpaid", async () => {
+    const { phones } = await buy([sealed(), sealed(), sealed()]);
+    const sale = await sell(MANAGER, {
+      buyer: { kind: "b2b", company: "Safa Store", name: "Tahir", phone: "9901122334" },
+      lines: phones!.map((p) => ({ phoneId: p.id, price: 100000 })),
+      paidNow: 100000,
+    });
+    // paid 1L of 3L; one phone back -> bill is 2L, still 1L due, nothing to refund
+    expect(await svc.maxRefund(db.q, phones![0].id)).toBe(0);
+    await expect(db.tx((q) => svc.recordReturn(q, OWNER, { phoneId: phones![0].id, reason: "dead pixel", refund: 1 }))).rejects.toThrow(/Nothing to refund/);
+    await db.tx((q) => svc.recordReturn(q, OWNER, { phoneId: phones![0].id, reason: "dead pixel", refund: 0 }));
+    let snap = await loadSnapshot(db.q);
+    expect(saleMoney(snap.sales.find((s) => s.id === sale.saleId)!, snap.buyerPayments, snap.returns)).toMatchObject({ value: 200000, paid: 100000, due: 100000 });
+    // they pay the rest, then return another phone: now 1L was overpaid and can be refunded
+    await db.tx((q) => svc.recordBuyerPayment(q, OWNER, { saleId: sale.saleId, amount: 100000, mode: "upi" }));
+    expect(await svc.maxRefund(db.q, phones![1].id)).toBe(100000);
+    await db.tx((q) => svc.recordReturn(q, OWNER, { phoneId: phones![1].id, reason: "wrong colour", refund: 100000, accountId: "acc-bank" }));
+    snap = await loadSnapshot(db.q);
+    expect(saleMoney(snap.sales.find((s) => s.id === sale.saleId)!, snap.buyerPayments, snap.returns)).toMatchObject({ value: 100000, paid: 100000, due: 0 });
   });
 
   it("only a sold phone can be returned, and a reason is required", async () => {
@@ -208,6 +242,53 @@ describe("suppliers", () => {
   });
 });
 
+describe("money accounts", () => {
+  it("split payment at sale: each part lands in its own account; salesman and warranty are kept", async () => {
+    const { phones } = await buy();
+    const res = await sell(STAFF, {
+      lines: [{ phoneId: phones![0].id, price: 65000 }],
+      payments: [
+        { accountId: "acc-upi", amount: 20000 },
+        { accountId: "acc-bank", amount: 30000 },
+      ],
+      salesmanId: MANAGER.id,
+      warranty: "1 month",
+    });
+    expect(res.buyerPayments!.map((p) => [p.accountId, p.mode, p.amount])).toEqual(expect.arrayContaining([["acc-upi", "upi", 20000], ["acc-bank", "bank", 30000]]));
+    expect(res.sales![0]).toMatchObject({ salesman: "Manager", warranty: "1 month", by: "Counter" });
+    const snap = await loadSnapshot(db.q);
+    expect(saleMoney(snap.sales[0], snap.buyerPayments, snap.returns).due).toBe(15000);
+  });
+
+  it("several payments at once on a due bill, and on a supplier purchase", async () => {
+    const { phones, purchases } = await buy([sealed()], { paidNow: 0 });
+    const s = await sell(OWNER, { lines: [{ phoneId: phones![0].id, price: 65000 }] });
+    const r = await db.tx((q) => svc.recordBuyerPayment(q, OWNER, { saleId: s.saleId, payments: [{ accountId: "acc-cash", amount: 5000 }, { accountId: "acc-upi", amount: 10000 }] }));
+    expect(r.buyerPayments).toHaveLength(2);
+    await expect(db.tx((q) => svc.recordBuyerPayment(q, OWNER, { saleId: s.saleId, payments: [{ accountId: "acc-cash", amount: 50001 }] }))).rejects.toThrow(/Only ₹50,000/);
+    const sp = await db.tx((q) => svc.paySupplier(q, OWNER, { purchaseId: purchases![0].id, payments: [{ accountId: "acc-bank", amount: 40000 }, { accountId: "acc-cash", amount: 20000 }] }));
+    expect(sp.supplierPayments!.map((p) => p.accountId).sort()).toEqual(["acc-bank", "acc-cash"]);
+  });
+
+  it("expenses come out of an account; a switched-off account can't be used", async () => {
+    const e = await db.tx((q) => svc.saveExpense(q, OWNER, { category: "Rent", amount: 35000, accountId: "acc-bank" }));
+    expect(e.expenses![0]).toMatchObject({ category: "Rent", amount: 35000, accountId: "acc-bank" });
+    await db.tx((q) => svc.saveAccount(q, OWNER, { id: "acc-cash", name: "Cash counter", kind: "cash", active: false }));
+    await expect(db.tx((q) => svc.saveExpense(q, OWNER, { category: "Tea & food", amount: 200, accountId: "acc-cash" }))).rejects.toThrow(/switched off/);
+    await db.tx((q) => svc.deleteExpense(q, OWNER, { id: e.expenses![0].id }));
+    expect(await count("select count(*)::int n from expenses")).toBe(0);
+  });
+
+  it("reminders are counted per bill", async () => {
+    const { phones } = await buy();
+    const s = await sell(OWNER, { lines: [{ phoneId: phones![0].id, price: 65000 }] });
+    await db.tx((q) => svc.remindSale(q, OWNER, { saleId: s.saleId }));
+    const r = await db.tx((q) => svc.remindSale(q, OWNER, { saleId: s.saleId }));
+    expect(r.sales![0].reminders).toBe(2);
+    expect(r.sales![0].lastRemindedAt).toBeTruthy();
+  });
+});
+
 describe("who sees what", () => {
   it("staff never receive buying prices, suppliers, purchases or the activity log", async () => {
     await buy([sealed(), used()]);
@@ -218,6 +299,8 @@ describe("who sees what", () => {
     expect(snap.supplierPayments).toBeUndefined();
     expect(snap.activity).toBeUndefined();
     expect(snap.staff).toBeUndefined();
+    expect(snap.expenses).toBeUndefined();
+    expect(snap.accounts!.every((a) => a.opening === 0)).toBe(true);
     expect(JSON.stringify(snap)).not.toMatch(/Mobile Hub/);
     expect(snap.phones[0].history[0].text).toBe("Added to stock");
   });
@@ -317,6 +400,9 @@ describe("import & going live", () => {
     await db.tx((q) => svc.startLive(q, OWNER, { confirm: "start" }));
     expect(await count("select count(*)::int n from phones")).toBe(0);
     expect(await count("select count(*)::int n from staff")).toBe(3);
+    // only the three basic accounts are left, all starting at zero
+    expect(await count("select count(*)::int n from accounts where opening = 0 and active")).toBe(3);
+    expect(await count("select count(*)::int n from accounts")).toBe(3);
     await expect(db.tx((q) => svc.assertSampleMode(q))).rejects.toThrow(/real data/);
   });
 });

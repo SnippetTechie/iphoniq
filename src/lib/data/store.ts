@@ -1,7 +1,7 @@
 "use client";
 
 import { create } from "zustand";
-import type { Activity, Buyer, BuyerPayment, DataMode, PaymentMode, Phone, Purchase, ReturnRecord, Role, Sale, Settings, Staff, Supplier, SupplierPayment } from "./types";
+import type { Account, AccountKind, Expense, PaymentLine, Activity, Buyer, BuyerPayment, DataMode, PaymentMode, Phone, Purchase, ReturnRecord, Role, Sale, Settings, Staff, Supplier, SupplierPayment } from "./types";
 import type { PhoneInput } from "./rules";
 import * as api from "@/server/actions";
 import type { Patch } from "@/server/repo";
@@ -17,6 +17,8 @@ export type Fail = { ok: false; error: string };
 type Ok<X = object> = { ok: true } & X;
 
 type Data = {
+  accounts: Account[];
+  expenses: Expense[];
   phones: Phone[];
   purchases: Purchase[];
   suppliers: Supplier[];
@@ -41,10 +43,14 @@ type Actions = {
   updatePhone: (i: PhoneInput & { id: string }) => Promise<Ok | Fail>;
   importStock: (i: { rows: ImportRow[]; alreadyPaid: boolean }) => Promise<Ok<{ imported: number; incomplete: number; codes: string[] }> | Fail>;
   sell: (i: SellInput) => Promise<Ok<{ saleId: string; code: string }> | Fail>;
-  recordReturn: (i: { phoneId: string; reason: string; refund: number }) => Promise<Ok | Fail>;
+  recordReturn: (i: { phoneId: string; reason: string; refund: number; accountId?: string }) => Promise<Ok | Fail>;
   saveBuyer: (b: BuyerInput) => Promise<Ok | Fail>;
-  recordBuyerPayment: (i: { saleId: string; amount: number; mode: PaymentMode; note?: string }) => Promise<Ok | Fail>;
-  paySupplier: (i: { purchaseId: string; amount: number; mode: PaymentMode; note?: string }) => Promise<Ok | Fail>;
+  recordBuyerPayment: (i: { saleId: string; payments?: PaymentLine[]; amount?: number; mode?: PaymentMode; note?: string }) => Promise<Ok | Fail>;
+  paySupplier: (i: { purchaseId: string; payments?: PaymentLine[]; amount?: number; mode?: PaymentMode; note?: string }) => Promise<Ok | Fail>;
+  remindSale: (saleId: string) => Promise<Ok | Fail>;
+  saveAccount: (a: { id?: string; name: string; kind: AccountKind; holder?: string; opening?: number; active: boolean }) => Promise<Ok | Fail>;
+  saveExpense: (e: { id?: string; at?: string; category: string; amount: number; accountId: string; note?: string }) => Promise<Ok | Fail>;
+  deleteExpense: (id: string) => Promise<Ok | Fail>;
   saveSupplier: (s: SupplierInput) => Promise<Ok | Fail>;
   saveStaff: (s: { id?: string; name: string; role: Role; pin?: string; active: boolean }) => Promise<Ok | Fail>;
   saveSettings: (s: Settings) => Promise<Ok | Fail>;
@@ -53,6 +59,8 @@ type Actions = {
 };
 
 const EMPTY: Data = {
+  accounts: [],
+  expenses: [],
   phones: [],
   purchases: [],
   suppliers: [],
@@ -118,6 +126,8 @@ export const useStore = create<State & Actions>()((set, get) => {
     apply: (p) => {
       if (p.replaceAll) return set({ ...EMPTY, ...p.replaceAll, lastSync: Date.now() });
       set((s) => ({
+        accounts: p.accounts ?? s.accounts,
+        expenses: merge(s.expenses, p.expenses, true),
         phones: merge(s.phones, p.phones, true),
         purchases: merge(s.purchases, p.purchases, true),
         suppliers: merge(s.suppliers, p.suppliers),
@@ -146,6 +156,14 @@ export const useStore = create<State & Actions>()((set, get) => {
     saveBuyer: (b) => call(() => api.saveBuyer(b)),
     recordBuyerPayment: (i) => call(() => api.recordBuyerPayment(i)),
     paySupplier: (i) => call(() => api.paySupplier(i)),
+    remindSale: (saleId) => call(() => api.remindSale({ saleId })),
+    saveAccount: (a) => call(() => api.saveAccount(a)),
+    saveExpense: (e) => call(() => api.saveExpense(e)),
+    deleteExpense: async (id) => {
+      const res = await call(() => api.deleteExpense({ id }));
+      if (res.ok) set((s) => ({ expenses: s.expenses.filter((x) => x.id !== id) }));
+      return res;
+    },
     saveSupplier: (s) => call(() => api.saveSupplier(s)),
     saveStaff: (s) => call(() => api.saveStaff(s)),
     saveSettings: (s) => call(() => api.saveSettings(s)),

@@ -2,26 +2,25 @@
 
 import { useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { BatteryMedium, Download, Lock, Search, ShieldAlert, X } from "lucide-react";
+import { BatteryMedium, Lock, Search, ShieldAlert, X } from "lucide-react";
 import { useStore } from "@/lib/data/store";
 import { useUI } from "@/lib/ui-store";
 import { can } from "@/lib/roles";
-import { daysInStock, searchPhones, sum } from "@/lib/data/selectors";
+import { daysInStock, nowMs, searchPhones, sum } from "@/lib/data/selectors";
 import { ageMonths, sellProblems } from "@/lib/data/rules";
 import { CONDITIONS, CONTENTS, phoneTitle, STATUS, STATUS_ORDER, type Location, type Phone, type PhoneStatus } from "@/lib/data/types";
-import { downloadSheet } from "@/lib/data/excel";
-import { count, localDay, rupees, rupeesShort } from "@/lib/format";
+import { count, rupees, rupeesShort } from "@/lib/format";
 import { PageHeader } from "@/components/page-header";
-import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/fields";
 import { ScanButton } from "@/components/scan-button";
 import { DataTable, TableTabs, type Column } from "@/components/ui/data-table";
+import { ExportButton } from "@/components/export-dialog";
 import { PhoneGlyph } from "@/components/phone-glyph";
 import { GradeBadge, Imei, StatusDot, StatusPill } from "@/components/pills";
 import { cleanImei } from "@/lib/imei";
 import { cn } from "@/lib/utils";
 
-type Tab = "in_stock" | "sold" | "all" | "attention" | "details";
+type Tab = "in_stock" | "sold" | "all" | "attention" | "details" | "warranty";
 
 export default function StockPage() {
   const user = useStore((s) => s.user)!;
@@ -31,7 +30,7 @@ export default function StockPage() {
 
   const [q, setQ] = useState("");
   const params = useSearchParams();
-  const [tab, setTab] = useState<Tab>(() => (["in_stock", "sold", "all", "attention", "details"].includes(params.get("tab") ?? "") ? (params.get("tab") as Tab) : "in_stock"));
+  const [tab, setTab] = useState<Tab>(() => (["in_stock", "sold", "all", "attention", "details", "warranty"].includes(params.get("tab") ?? "") ? (params.get("tab") as Tab) : "in_stock"));
   const [status, setStatus] = useState<PhoneStatus | "all">("all");
   const [loc, setLoc] = useState<Location | "all">("all");
   const [brand, setBrand] = useState("all");
@@ -39,43 +38,23 @@ export default function StockPage() {
   const inStock = useMemo(() => phones.filter((p) => p.stage === "in_stock"), [phones]);
   const attention = useMemo(() => inStock.filter((p) => sellProblems(p).length || daysInStock(p) >= 30), [inStock]);
   const incomplete = useMemo(() => inStock.filter((p) => p.missing.length), [inStock]);
+  // brand warranty ends within 30 days: sell these first
+  const warrantySoon = useMemo(
+    () => inStock.filter((p) => p.warrantyUntil && Date.parse(p.warrantyUntil) - nowMs() < 30 * 86_400_000).sort((a, b) => Date.parse(a.warrantyUntil!) - Date.parse(b.warrantyUntil!)),
+    [inStock],
+  );
   const brands = useMemo(() => [...new Set(phones.map((p) => p.brand))].sort(), [phones]);
 
   const list = useMemo(() => {
-    const base = (tab === "in_stock" ? inStock : tab === "sold" ? phones.filter((p) => p.stage === "sold") : tab === "attention" ? attention : tab === "details" ? incomplete : phones)
+    const base = (tab === "in_stock" ? inStock : tab === "sold" ? phones.filter((p) => p.stage === "sold") : tab === "attention" ? attention : tab === "details" ? incomplete : tab === "warranty" ? warrantySoon : phones)
       .filter((p) => status === "all" || p.status === status)
       .filter((p) => loc === "all" || p.location === loc)
       .filter((p) => brand === "all" || p.brand === brand);
     const found = searchPhones(base, q);
     return q.trim() ? found : [...found].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
-  }, [phones, inStock, attention, incomplete, tab, status, loc, brand, q]);
+  }, [phones, inStock, attention, incomplete, warrantySoon, tab, status, loc, brand, q]);
 
-  function exportList() {
-    downloadSheet(
-      `stock-${localDay()}.xlsx`,
-      list.map((p) => ({
-        IMEI: p.imei1,
-        "IMEI 2": p.imei2 ?? "",
-        Brand: p.brand,
-        Model: p.model,
-        "Storage (GB)": p.storage,
-        Colour: p.colour,
-        Status: STATUS[p.status].short,
-        Box: CONTENTS[p.contents],
-        Grade: p.grade ?? "",
-        Condition: p.condition ? CONDITIONS[p.condition] : "",
-        Remark: p.conditionNote ?? "",
-        "Battery %": p.battery ?? "",
-        "Age (months)": ageMonths(p.activatedOn) ?? "",
-        ...(showCost ? { "Buying price": p.cost } : {}),
-        "Selling price": p.price,
-        Location: p.location,
-        "In stock / sold": p.stage === "sold" ? "Sold" : "In stock",
-        "Days in stock": p.stage === "in_stock" ? daysInStock(p) : "",
-      })),
-      "Stock",
-    );
-  }
+
 
   const columns: Column<Phone>[] = [
     {
@@ -209,9 +188,7 @@ export default function StockPage() {
           </>
         }
         actions={
-          <Button variant="outline" onClick={exportList} disabled={!list.length}>
-            <Download /> Export Excel
-          </Button>
+          <ExportButton phones={list} />
         }
       />
 
@@ -244,6 +221,7 @@ export default function StockPage() {
           { value: "in_stock", label: "In stock", count: inStock.length },
           { value: "attention", label: "Needs attention", count: attention.length },
           ...(incomplete.length || tab === "details" ? [{ value: "details" as Tab, label: "Needs details", count: incomplete.length }] : []),
+          ...(warrantySoon.length || tab === "warranty" ? [{ value: "warranty" as Tab, label: "Warranty ending", count: warrantySoon.length }] : []),
           { value: "sold", label: "Sold", count: phones.length - inStock.length },
           { value: "all", label: "All", count: phones.length },
         ]}

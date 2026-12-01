@@ -119,6 +119,8 @@ export function getDb(): Promise<Db> {
       for (const stmt of SCHEMA_SQL.split(/;\s*\n/).map((s) => s.trim()).filter(Boolean)) {
         await db.query(stmt);
       }
+      const { ensureAccounts } = await import("./service");
+      await ensureAccounts(db);
       const { ensureSeeded } = await import("./seed-db");
       await ensureSeeded(db);
       return db;

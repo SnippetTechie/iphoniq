@@ -86,7 +86,7 @@ function Panel({ close }: { close: () => void }) {
             if (e.key === "Enter" && hits[sel]) go(hits[sel]);
           }}
           placeholder="IMEI digits, model, bill number or buyer…"
-          className="h-14 flex-1 bg-transparent text-[16px] outline-none placeholder:text-ink-3"
+          className="h-14 min-w-0 flex-1 bg-transparent text-[16px] outline-none placeholder:text-ink-3 focus-visible:outline-none"
         />
         <kbd className="rounded-md border border-line px-1.5 py-0.5 text-[11px] font-semibold text-ink-3">Esc</kbd>
       </div>
@@ -102,13 +102,14 @@ function Panel({ close }: { close: () => void }) {
               <button key={p.id} onMouseEnter={() => setSel(i)} onClick={() => go({ kind: "phone", id: p.id })} className={cn("flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left", sel === i && "bg-brand-soft/60")}>
                 <PhoneGlyph colour={p.colour} className="size-9" />
                 <span className="min-w-0 flex-1">
-                  <span className="flex items-center gap-2 truncate text-[14.5px] font-semibold">
-                    {phoneTitle(p)} <StatusPill status={p.status} className="px-2 py-0.5 text-[11.5px]" />
+                  <span className="block truncate text-[14.5px] font-semibold">{phoneTitle(p)}</span>
+                  <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <StatusPill status={p.status} className="px-2 py-0 text-[11px]" />
                     {p.stage === "sold" && <span className="text-[12px] font-semibold text-st-sold">Sold</span>}
+                    <Imei imei={p.imei1} className="text-[12px]" />
                   </span>
-                  <Imei imei={p.imei1} className="text-[12px]" />
                 </span>
-                <span className="text-[14px] font-semibold">{rupees(p.price)}</span>
+                <span className="shrink-0 text-[14px] font-semibold">{rupees(p.price)}</span>
               </button>
             ))}
             {billHits.length > 0 && <p className="eyebrow px-3 pb-1 pt-3">Bills</p>}
@@ -121,14 +122,14 @@ function Panel({ close }: { close: () => void }) {
                     <FileText className="size-4" />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block text-[14.5px] font-semibold">
+                    <span className="block truncate text-[14.5px] font-semibold">
                       {s.code} · {b ? buyerLabel(b) : "Buyer"}
                     </span>
                     <span className="block text-[12.5px] text-ink-3">
                       {new Date(s.at).toLocaleDateString("en-IN", { day: "numeric", month: "short" })} · {s.lines.length} phone{s.lines.length === 1 ? "" : "s"}
                     </span>
                   </span>
-                  <span className="text-[14px] font-semibold">{rupees(s.total)}</span>
+                  <span className="shrink-0 text-[14px] font-semibold">{rupees(s.total)}</span>
                 </button>
               );
             })}

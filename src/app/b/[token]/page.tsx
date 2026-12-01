@@ -29,8 +29,10 @@ export default async function PublicBill({ params }: PageProps<"/b/[token]">) {
   const b = (await db.query<Record<string, string>>("select kind, name, company, phone, area from buyers where id=$1", [sale.buyerId]))[0];
   const buyer: Buyer | undefined = b ? { id: sale.buyerId, kind: b.kind as Buyer["kind"], name: b.name, company: b.company ?? undefined, phone: b.phone, area: b.area ?? undefined } : undefined;
   const payments: BuyerPayment[] = (
-    await db.query<Record<string, unknown>>("select id, amount, mode, at from buyer_payments where sale_id=$1 order by at", [sale.id])
-  ).map((p) => ({ id: String(p.id), saleId: sale.id, amount: Number(p.amount), mode: p.mode as BuyerPayment["mode"], at: new Date(String(p.at)).toISOString() }));
+    await db.query<Record<string, unknown>>("select id, amount, mode, account_id, at from buyer_payments where sale_id=$1 order by at", [sale.id])
+  ).map((p) => ({ id: String(p.id), saleId: sale.id, amount: Number(p.amount), mode: p.mode as BuyerPayment["mode"], accountId: p.account_id ? String(p.account_id) : undefined, at: new Date(String(p.at)).toISOString() }));
+  // account names only (shown as "paid to" on the bill)
+  const accounts = (await db.query<{ id: string; name: string }>("select id, name from accounts")).map((a) => ({ id: a.id, name: a.name }));
   const returns: ReturnRecord[] = (await db.query<Record<string, unknown>>("select id, phone_id, refund, at from returns where sale_id=$1", [sale.id])).map((r) => ({
     id: String(r.id),
     saleId: sale.id,
@@ -41,7 +43,7 @@ export default async function PublicBill({ params }: PageProps<"/b/[token]">) {
   }));
   return (
     <main className="mx-auto max-w-[640px] px-4 py-8 sm:py-12">
-      <BillDoc sale={sale} buyer={buyer} settings={settings} payments={payments} returns={returns} className="shadow-[0_20px_60px_-30px_rgba(19,21,42,.35)]" />
+      <BillDoc sale={sale} buyer={buyer} settings={settings} payments={payments} returns={returns} accounts={accounts} className="shadow-[0_20px_60px_-30px_rgba(19,21,42,.35)]" />
       <div className="no-print mt-4 text-center">
         <PrintButton />
       </div>

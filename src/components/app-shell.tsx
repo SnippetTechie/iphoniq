@@ -20,6 +20,7 @@ import {
   Upload,
   UserRound,
   Users,
+  Wallet,
   WifiOff,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -58,6 +59,7 @@ export const NAV_GROUPS: { title: string; items: Item[] }[] = [
     title: "Outward",
     items: [
       { href: "/buyers", label: "Buyers", icon: UserRound },
+      { href: "/money", label: "Money", icon: Wallet },
       { href: "/reports", label: "Reports", icon: BarChart3 },
     ],
   },
